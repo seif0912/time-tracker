@@ -5,6 +5,7 @@ import '../domain/history_entry.dart';
 import '../domain/time_summary.dart';
 import '../domain/recently_tracked_task.dart';
 import '../../home/domain/today_time_stats.dart';
+// import 'package:flutter/foundation.dart';
 
 class TimeEntryRepository {
   final AppDatabase database;
@@ -273,7 +274,7 @@ class TimeEntryRepository {
     int limit = 3,
   }) async {
     final query = database.select(database.timeEntries).join([
-      innerJoin(
+      leftOuterJoin(
         database.tasks,
         database.tasks.id.equalsExp(database.timeEntries.taskId),
       ),
@@ -282,9 +283,7 @@ class TimeEntryRepository {
     query
       ..where(
         database.timeEntries.userId.equals(userId) &
-            database.timeEntries.deletedAt.isNull() &
-            database.tasks.archived.equals(false) &
-            database.tasks.deletedAt.isNull(),
+            database.timeEntries.deletedAt.isNull(),
       )
       ..orderBy([
         OrderingTerm(
@@ -299,21 +298,21 @@ class TimeEntryRepository {
 
     for (final row in rows) {
       final entry = row.readTable(database.timeEntries);
-      final task = row.readTable(database.tasks);
+      final task = row.readTableOrNull(database.tasks);
 
-      final existing = grouped[task.id];
+      final existing = grouped[entry.taskId];
 
       if (existing == null) {
-        grouped[task.id] = RecentlyTrackedTask(
-          taskId: task.id,
-          taskName: task.name,
-          category: task.category,
+        grouped[entry.taskId] = RecentlyTrackedTask(
+          taskId: entry.taskId,
+          taskName: task?.name ?? 'Deleted task',
+          category: task?.category ?? 'work',
           lastTrackedAt: entry.startedAt,
           totalDurationSeconds: entry.durationSeconds ?? 0,
           sessionCount: 1,
         );
       } else {
-        grouped[task.id] = RecentlyTrackedTask(
+        grouped[entry.taskId] = RecentlyTrackedTask(
           taskId: existing.taskId,
           taskName: existing.taskName,
           category: existing.category,

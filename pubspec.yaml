@@ -78,6 +78,10 @@ flutter:
     - assets/backgrounds/background_light_white.svg
     - assets/backgrounds/background_dark.svg
     - assets/backgrounds/background_upgrade_dark.svg
+    - assets/backgrounds/bottom_scheet_background_light_white.svg
+    - assets/backgrounds/bottom_scheet_background_dark_white.svg
+    - assets/backgrounds/bottom_scheet_background_dark_red.svg
+    - assets/backgrounds/bottom_scheet_background_light_red.svg
     - assets/upgrade_illustration.png
 
   # To add assets to your application, add an assets section, like this:

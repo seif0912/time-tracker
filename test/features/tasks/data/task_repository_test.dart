@@ -294,7 +294,10 @@ void main() {
         userId: 'user-1',
       );
 
-      final task = await repository.getTaskBySyncId('unique-sync-id');
+      final task = await repository.getTaskBySyncId(
+        syncId: 'unique-sync-id',
+        userId: 'user-1',
+      );
 
       expect(task, isNotNull);
       expect(task!.syncId, 'unique-sync-id');
@@ -302,7 +305,10 @@ void main() {
     });
 
     test('getTaskBySyncId returns null for unknown sync id', () async {
-      final task = await repository.getTaskBySyncId('does-not-exist');
+      final task = await repository.getTaskBySyncId(
+        syncId: 'does-not-exist',
+        userId: 'user-1',
+      );
 
       expect(task, isNull);
     });
@@ -457,7 +463,10 @@ void main() {
         deletedAt: null,
       );
 
-      final task = await repository.getTaskBySyncId('remote-task-1');
+      final task = await repository.getTaskBySyncId(
+        syncId: 'remote-task-1',
+        userId: 'user-1',
+      );
 
       expect(task, isNotNull);
       expect(task!.syncId, 'remote-task-1');
@@ -484,7 +493,10 @@ void main() {
         deletedAt: null,
       );
 
-      final task = await repository.getTaskBySyncId('remote-task-1');
+      final task = await repository.getTaskBySyncId(
+        syncId: 'remote-task-1',
+        userId: 'user-1',
+      );
 
       expect(task, isNotNull);
       expect(task!.archived, isTrue);
@@ -510,7 +522,10 @@ void main() {
         deletedAt: deletedAt,
       );
 
-      final task = await repository.getTaskBySyncId('remote-task-1');
+      final task = await repository.getTaskBySyncId(
+        syncId: 'remote-task-1',
+        userId: 'user-1',
+      );
 
       expect(task, isNotNull);
       expect(task!.deletedAt, deletedAt);

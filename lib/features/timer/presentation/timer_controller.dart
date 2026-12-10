@@ -8,6 +8,10 @@ import '../data/active_timer_providers.dart';
 import '../data/time_entry_providers.dart';
 import '../domain/timer_state.dart';
 import '../../authentication/data/current_user_id_provider.dart';
+import '../../tasks/presentation/task_time_entries_provider.dart';
+import '../../timer/presentation/time_summary_controller.dart';
+
+import '../../tasks/data/task_providers.dart';
 
 final timerControllerProvider = NotifierProvider<TimerController, TimerState>(
   TimerController.new,
@@ -99,7 +103,14 @@ class TimerController extends Notifier<TimerState> {
         .deleteForTask(userId: userId, taskId: taskId);
   }
 
-  void start({required int taskId}) {
+  Future<void> start({required int taskId}) async {
+    // Verify that the task still exists and is active.
+    final task = await ref.read(taskRepositoryProvider).getTaskById(taskId);
+
+    if (task == null || task.archived || task.deletedAt != null) {
+      return;
+    }
+
     final existingSession = state.sessionForTask(taskId);
 
     if (existingSession != null &&
@@ -107,9 +118,6 @@ class TimerController extends Notifier<TimerState> {
       return;
     }
 
-    // A task must be stopped before another task can be started.
-    // Allow starting only when there are no sessions, or when this
-    // task already owns the existing session.
     if (state.sessions.isNotEmpty && !state.sessions.containsKey(taskId)) {
       return;
     }
@@ -136,7 +144,6 @@ class TimerController extends Notifier<TimerState> {
     );
 
     final sessions = Map<int, TimerSessionState>.from(state.sessions);
-
     sessions[taskId] = updatedSession;
 
     state = state.copyWith(sessions: sessions);
@@ -218,7 +225,14 @@ class TimerController extends Notifier<TimerState> {
     unawaited(_persistSession(updatedSession));
   }
 
-  void resume(int taskId) {
+  Future<void> resume(int taskId) async {
+    // Verify that the task still exists and is active.
+    final task = await ref.read(taskRepositoryProvider).getTaskById(taskId);
+
+    if (task == null || task.archived || task.deletedAt != null) {
+      return;
+    }
+
     final session = state.sessionForTask(taskId);
 
     if (session == null || session.status != TimerStatus.paused) {
@@ -229,7 +243,6 @@ class TimerController extends Notifier<TimerState> {
       return;
     }
 
-    // Do not resume a task if another task still has an active session.
     if (state.sessions.keys.any((id) => id != taskId)) {
       return;
     }
@@ -243,7 +256,6 @@ class TimerController extends Notifier<TimerState> {
     );
 
     final sessions = Map<int, TimerSessionState>.from(state.sessions);
-
     sessions[taskId] = updatedSession;
 
     state = state.copyWith(sessions: sessions);
@@ -290,7 +302,6 @@ class TimerController extends Notifier<TimerState> {
     if (userId == null) return;
 
     final syncId = ref.read(syncIdGeneratorProvider).generate();
-
     final repository = ref.read(timeEntryRepositoryProvider);
 
     await repository.completeTimeEntry(
@@ -304,21 +315,32 @@ class TimerController extends Notifier<TimerState> {
       segmentDurationSeconds: finalSegmentDuration,
     );
 
+    // Refresh the task list totals and the task detail history.
+    ref.invalidate(taskTimeSummariesProvider);
+    ref.invalidate(taskTimeEntriesProvider(taskId));
+    ref.invalidate(recentlyTrackedTasksProvider);
+
     await _deletePersistedSession(taskId);
 
     _removeSession(taskId);
 
     try {
-      await ref.read(syncControllerProvider.notifier).sync();
+      unawaited(_syncInBackground());
     } catch (_) {
       // The entry remains pending locally and will sync
       // when connectivity returns.
     }
 
-    final remainingRunningSession = state.runningSession;
-
-    if (remainingRunningSession != null) {
+    if (state.runningSession != null) {
       _startTicker();
+    }
+  }
+
+  Future<void> _syncInBackground() async {
+    try {
+      await ref.read(syncControllerProvider.notifier).sync();
+    } catch (_) {
+      // The entry remains pending locally for a later sync.
     }
   }
 

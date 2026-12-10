@@ -118,7 +118,10 @@ class TimeEntrySyncService {
       }
 
       // Resolve the stable remote task ID to the local Drift task ID.
-      final localTask = await _taskRepository.getTaskBySyncId(taskSyncId);
+      final localTask = await _taskRepository.getTaskBySyncId(
+        syncId: taskSyncId,
+        userId: userId,
+      );
 
       if (localTask == null) {
         // The task has not arrived locally yet.

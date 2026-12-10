@@ -1,0 +1,29 @@
+<svg width="712" height="1179" viewBox="0 0 712 1179" fill="none" xmlns="http://www.w3.org/2000/svg">
+<ellipse opacity="0.06" cx="484.674" cy="370.518" rx="154.354" ry="370.518" fill="url(#paint0_radial_1032_1028)"/>
+<ellipse opacity="0.45" cx="175.072" cy="379.518" rx="175.072" ry="370.518" fill="url(#paint1_radial_1032_1028)"/>
+<ellipse opacity="0.34" cx="555.5" cy="829.5" rx="156.5" ry="349.5" fill="url(#paint2_radial_1032_1028)"/>
+<ellipse opacity="0.22" cx="223.619" cy="763.482" rx="154.354" ry="370.518" fill="url(#paint3_radial_1032_1028)"/>
+<ellipse opacity="0.16" cx="399.037" cy="565.964" rx="154.354" ry="370.518" fill="url(#paint4_radial_1032_1028)"/>
+<defs>
+<radialGradient id="paint0_radial_1032_1028" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(484.674 370.518) rotate(90) scale(370.518 154.354)">
+<stop offset="0.201923" stop-color="#E3C88D" stop-opacity="0.68"/>
+<stop offset="1" stop-color="#FAF9F5" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="paint1_radial_1032_1028" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(175.072 379.518) rotate(90) scale(370.518 175.072)">
+<stop offset="0.201923" stop-color="#E3C9AB" stop-opacity="0.68"/>
+<stop offset="1" stop-color="#FAF9F5" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="paint2_radial_1032_1028" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(555.5 829.5) rotate(90) scale(349.5 156.5)">
+<stop offset="0.201923" stop-color="#E3C88D" stop-opacity="0.68"/>
+<stop offset="1" stop-color="#FAF9F5" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="paint3_radial_1032_1028" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(223.619 763.482) rotate(90) scale(370.518 154.354)">
+<stop offset="0.201923" stop-color="#8DA5E3" stop-opacity="0.68"/>
+<stop offset="1" stop-color="#004CEF" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="paint4_radial_1032_1028" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(399.037 565.964) rotate(90) scale(370.518 154.354)">
+<stop offset="0.201923" stop-color="#8DA5E3" stop-opacity="0.68"/>
+<stop offset="1" stop-color="#004CEF" stop-opacity="0"/>
+</radialGradient>
+</defs>
+</svg>

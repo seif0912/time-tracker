@@ -156,6 +156,21 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
     requiredDuringInsert: false,
     defaultValue: const Constant('#7143AC'),
   );
+  static const VerificationMeta _completedMeta = const VerificationMeta(
+    'completed',
+  );
+  @override
+  late final GeneratedColumn<bool> completed = GeneratedColumn<bool>(
+    'completed',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("completed" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   static const VerificationMeta _estimatedDurationSecondsMeta =
       const VerificationMeta('estimatedDurationSeconds');
   @override
@@ -182,6 +197,7 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
     deletedAt,
     category,
     color,
+    completed,
     estimatedDurationSeconds,
   ];
   @override
@@ -286,6 +302,12 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
         color.isAcceptableOrUnknown(data['color']!, _colorMeta),
       );
     }
+    if (data.containsKey('completed')) {
+      context.handle(
+        _completedMeta,
+        completed.isAcceptableOrUnknown(data['completed']!, _completedMeta),
+      );
+    }
     if (data.containsKey('estimated_duration_seconds')) {
       context.handle(
         _estimatedDurationSecondsMeta,
@@ -356,6 +378,10 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
         DriftSqlType.string,
         data['${effectivePrefix}color'],
       )!,
+      completed: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}completed'],
+      )!,
       estimatedDurationSeconds: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}estimated_duration_seconds'],
@@ -398,6 +424,9 @@ class Task extends DataClass implements Insertable<Task> {
   /// Hex color used to visually identify the task.
   final String color;
 
+  /// Whether the task has been explicitly completed.
+  final bool completed;
+
   /// Optional estimated task duration, in seconds.
   final int? estimatedDurationSeconds;
   const Task({
@@ -414,6 +443,7 @@ class Task extends DataClass implements Insertable<Task> {
     this.deletedAt,
     required this.category,
     required this.color,
+    required this.completed,
     this.estimatedDurationSeconds,
   });
   @override
@@ -436,6 +466,7 @@ class Task extends DataClass implements Insertable<Task> {
     }
     map['category'] = Variable<String>(category);
     map['color'] = Variable<String>(color);
+    map['completed'] = Variable<bool>(completed);
     if (!nullToAbsent || estimatedDurationSeconds != null) {
       map['estimated_duration_seconds'] = Variable<int>(
         estimatedDurationSeconds,
@@ -463,6 +494,7 @@ class Task extends DataClass implements Insertable<Task> {
           : Value(deletedAt),
       category: Value(category),
       color: Value(color),
+      completed: Value(completed),
       estimatedDurationSeconds: estimatedDurationSeconds == null && nullToAbsent
           ? const Value.absent()
           : Value(estimatedDurationSeconds),
@@ -488,6 +520,7 @@ class Task extends DataClass implements Insertable<Task> {
       deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
       category: serializer.fromJson<String>(json['category']),
       color: serializer.fromJson<String>(json['color']),
+      completed: serializer.fromJson<bool>(json['completed']),
       estimatedDurationSeconds: serializer.fromJson<int?>(
         json['estimatedDurationSeconds'],
       ),
@@ -510,6 +543,7 @@ class Task extends DataClass implements Insertable<Task> {
       'deletedAt': serializer.toJson<DateTime?>(deletedAt),
       'category': serializer.toJson<String>(category),
       'color': serializer.toJson<String>(color),
+      'completed': serializer.toJson<bool>(completed),
       'estimatedDurationSeconds': serializer.toJson<int?>(
         estimatedDurationSeconds,
       ),
@@ -530,6 +564,7 @@ class Task extends DataClass implements Insertable<Task> {
     Value<DateTime?> deletedAt = const Value.absent(),
     String? category,
     String? color,
+    bool? completed,
     Value<int?> estimatedDurationSeconds = const Value.absent(),
   }) => Task(
     id: id ?? this.id,
@@ -545,6 +580,7 @@ class Task extends DataClass implements Insertable<Task> {
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
     category: category ?? this.category,
     color: color ?? this.color,
+    completed: completed ?? this.completed,
     estimatedDurationSeconds: estimatedDurationSeconds.present
         ? estimatedDurationSeconds.value
         : this.estimatedDurationSeconds,
@@ -568,6 +604,7 @@ class Task extends DataClass implements Insertable<Task> {
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
       category: data.category.present ? data.category.value : this.category,
       color: data.color.present ? data.color.value : this.color,
+      completed: data.completed.present ? data.completed.value : this.completed,
       estimatedDurationSeconds: data.estimatedDurationSeconds.present
           ? data.estimatedDurationSeconds.value
           : this.estimatedDurationSeconds,
@@ -590,6 +627,7 @@ class Task extends DataClass implements Insertable<Task> {
           ..write('deletedAt: $deletedAt, ')
           ..write('category: $category, ')
           ..write('color: $color, ')
+          ..write('completed: $completed, ')
           ..write('estimatedDurationSeconds: $estimatedDurationSeconds')
           ..write(')'))
         .toString();
@@ -610,6 +648,7 @@ class Task extends DataClass implements Insertable<Task> {
     deletedAt,
     category,
     color,
+    completed,
     estimatedDurationSeconds,
   );
   @override
@@ -629,6 +668,7 @@ class Task extends DataClass implements Insertable<Task> {
           other.deletedAt == this.deletedAt &&
           other.category == this.category &&
           other.color == this.color &&
+          other.completed == this.completed &&
           other.estimatedDurationSeconds == this.estimatedDurationSeconds);
 }
 
@@ -646,6 +686,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
   final Value<DateTime?> deletedAt;
   final Value<String> category;
   final Value<String> color;
+  final Value<bool> completed;
   final Value<int?> estimatedDurationSeconds;
   const TasksCompanion({
     this.id = const Value.absent(),
@@ -661,6 +702,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.deletedAt = const Value.absent(),
     this.category = const Value.absent(),
     this.color = const Value.absent(),
+    this.completed = const Value.absent(),
     this.estimatedDurationSeconds = const Value.absent(),
   });
   TasksCompanion.insert({
@@ -677,6 +719,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.deletedAt = const Value.absent(),
     this.category = const Value.absent(),
     this.color = const Value.absent(),
+    this.completed = const Value.absent(),
     this.estimatedDurationSeconds = const Value.absent(),
   }) : syncId = Value(syncId),
        userId = Value(userId),
@@ -698,6 +741,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     Expression<DateTime>? deletedAt,
     Expression<String>? category,
     Expression<String>? color,
+    Expression<bool>? completed,
     Expression<int>? estimatedDurationSeconds,
   }) {
     return RawValuesInsertable({
@@ -714,6 +758,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       if (deletedAt != null) 'deleted_at': deletedAt,
       if (category != null) 'category': category,
       if (color != null) 'color': color,
+      if (completed != null) 'completed': completed,
       if (estimatedDurationSeconds != null)
         'estimated_duration_seconds': estimatedDurationSeconds,
     });
@@ -733,6 +778,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     Value<DateTime?>? deletedAt,
     Value<String>? category,
     Value<String>? color,
+    Value<bool>? completed,
     Value<int?>? estimatedDurationSeconds,
   }) {
     return TasksCompanion(
@@ -749,6 +795,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       deletedAt: deletedAt ?? this.deletedAt,
       category: category ?? this.category,
       color: color ?? this.color,
+      completed: completed ?? this.completed,
       estimatedDurationSeconds:
           estimatedDurationSeconds ?? this.estimatedDurationSeconds,
     );
@@ -796,6 +843,9 @@ class TasksCompanion extends UpdateCompanion<Task> {
     if (color.present) {
       map['color'] = Variable<String>(color.value);
     }
+    if (completed.present) {
+      map['completed'] = Variable<bool>(completed.value);
+    }
     if (estimatedDurationSeconds.present) {
       map['estimated_duration_seconds'] = Variable<int>(
         estimatedDurationSeconds.value,
@@ -820,6 +870,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
           ..write('deletedAt: $deletedAt, ')
           ..write('category: $category, ')
           ..write('color: $color, ')
+          ..write('completed: $completed, ')
           ..write('estimatedDurationSeconds: $estimatedDurationSeconds')
           ..write(')'))
         .toString();
@@ -2924,6 +2975,7 @@ typedef $$TasksTableCreateCompanionBuilder =
       Value<DateTime?> deletedAt,
       Value<String> category,
       Value<String> color,
+      Value<bool> completed,
       Value<int?> estimatedDurationSeconds,
     });
 typedef $$TasksTableUpdateCompanionBuilder =
@@ -2941,6 +2993,7 @@ typedef $$TasksTableUpdateCompanionBuilder =
       Value<DateTime?> deletedAt,
       Value<String> category,
       Value<String> color,
+      Value<bool> completed,
       Value<int?> estimatedDurationSeconds,
     });
 
@@ -3014,6 +3067,11 @@ class $$TasksTableFilterComposer extends Composer<_$AppDatabase, $TasksTable> {
 
   ColumnFilters<String> get color => $composableBuilder(
     column: $table.color,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get completed => $composableBuilder(
+    column: $table.completed,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3097,6 +3155,11 @@ class $$TasksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get completed => $composableBuilder(
+    column: $table.completed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get estimatedDurationSeconds => $composableBuilder(
     column: $table.estimatedDurationSeconds,
     builder: (column) => ColumnOrderings(column),
@@ -3155,6 +3218,9 @@ class $$TasksTableAnnotationComposer
   GeneratedColumn<String> get color =>
       $composableBuilder(column: $table.color, builder: (column) => column);
 
+  GeneratedColumn<bool> get completed =>
+      $composableBuilder(column: $table.completed, builder: (column) => column);
+
   GeneratedColumn<int> get estimatedDurationSeconds => $composableBuilder(
     column: $table.estimatedDurationSeconds,
     builder: (column) => column,
@@ -3202,6 +3268,7 @@ class $$TasksTableTableManager
                 Value<DateTime?> deletedAt = const Value.absent(),
                 Value<String> category = const Value.absent(),
                 Value<String> color = const Value.absent(),
+                Value<bool> completed = const Value.absent(),
                 Value<int?> estimatedDurationSeconds = const Value.absent(),
               }) => TasksCompanion(
                 id: id,
@@ -3217,6 +3284,7 @@ class $$TasksTableTableManager
                 deletedAt: deletedAt,
                 category: category,
                 color: color,
+                completed: completed,
                 estimatedDurationSeconds: estimatedDurationSeconds,
               ),
           createCompanionCallback:
@@ -3234,6 +3302,7 @@ class $$TasksTableTableManager
                 Value<DateTime?> deletedAt = const Value.absent(),
                 Value<String> category = const Value.absent(),
                 Value<String> color = const Value.absent(),
+                Value<bool> completed = const Value.absent(),
                 Value<int?> estimatedDurationSeconds = const Value.absent(),
               }) => TasksCompanion.insert(
                 id: id,
@@ -3249,6 +3318,7 @@ class $$TasksTableTableManager
                 deletedAt: deletedAt,
                 category: category,
                 color: color,
+                completed: completed,
                 estimatedDurationSeconds: estimatedDurationSeconds,
               ),
           withReferenceMapper: (p0) => p0

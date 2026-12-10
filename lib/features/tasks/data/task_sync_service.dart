@@ -126,7 +126,10 @@ class TaskSyncService {
         continue;
       }
 
-      final localTask = await _taskRepository.getTaskBySyncId(syncId);
+      final localTask = await _taskRepository.getTaskBySyncId(
+        syncId: syncId,
+        userId: userId,
+      );
 
       // Task exists remotely but not locally.
       if (localTask == null) {

@@ -14,6 +14,7 @@ class AppGlassCard extends StatelessWidget {
     this.radius = AppRadius.lg,
     this.blur = 12,
     this.backgroundOpacity,
+    this.backgroundColor,
     this.borderColor,
   });
 
@@ -23,6 +24,7 @@ class AppGlassCard extends StatelessWidget {
   final double radius;
   final double blur;
   final double? backgroundOpacity;
+  final Color? backgroundColor;
   final Color? borderColor;
 
   @override
@@ -31,14 +33,19 @@ class AppGlassCard extends StatelessWidget {
 
     final opacity = backgroundOpacity ?? (isDark ? 0.14 : 0.48);
 
+    final cardBackground =
+        backgroundColor ??
+        (isDark ? AppColors.darkSurface : AppColors.white).withValues(
+          alpha: opacity,
+        );
+
     final card = ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
         child: Container(
           decoration: BoxDecoration(
-            color: (isDark ? AppColors.darkSurface : AppColors.white)
-                .withValues(alpha: opacity),
+            color: cardBackground,
             borderRadius: BorderRadius.circular(radius),
             border: Border.all(
               color:

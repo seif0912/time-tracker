@@ -135,3 +135,24 @@ class TimeSummaryController extends AsyncNotifier<TimeSummary> {
     return ranked;
   }
 }
+
+final taskTimeSummariesProvider =
+    FutureProvider<(Map<int, TimeSummary>, Map<int, TimeSummary>)>((ref) async {
+      final controller = ref.read(timeSummaryControllerProvider.notifier);
+
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+
+      final results = await Future.wait([
+        controller.getTaskSummaries(
+          start: DateTime(1970),
+          end: now.add(const Duration(days: 1)),
+        ),
+        controller.getTaskSummaries(
+          start: today,
+          end: today.add(const Duration(days: 1)),
+        ),
+      ]);
+
+      return (results[0], results[1]);
+    });

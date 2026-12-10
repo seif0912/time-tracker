@@ -35,6 +35,9 @@ class Tasks extends Table {
   /// Hex color used to visually identify the task.
   TextColumn get color => text().withDefault(const Constant('#7143AC'))();
 
+  /// Whether the task has been explicitly completed.
+  BoolColumn get completed => boolean().withDefault(const Constant(false))();
+
   /// Optional estimated task duration, in seconds.
   IntColumn get estimatedDurationSeconds => integer().nullable()();
 }

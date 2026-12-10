@@ -226,18 +226,21 @@ class _RecentEntryRow extends StatelessWidget {
         SizedBox(
           width: 25,
           height: 25,
-          child: Material(
-            color: Colors.transparent,
-            shape: const CircleBorder(),
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: entry.onResume,
-              child: Icon(
-                Icons.play_circle_outline_rounded,
-                size: 24,
-                color: entry.onResume == null
-                    ? mutedColor.withValues(alpha: 0.45)
-                    : secondaryColor,
+          child: IgnorePointer(
+            ignoring: entry.onResume == null,
+            child: Material(
+              color: Colors.transparent,
+              shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: entry.onResume,
+                child: Icon(
+                  Icons.play_circle_outline_rounded,
+                  size: 24,
+                  color: entry.onResume == null
+                      ? mutedColor.withValues(alpha: 0.45)
+                      : secondaryColor,
+                ),
               ),
             ),
           ),

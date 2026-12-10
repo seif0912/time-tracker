@@ -14,6 +14,7 @@ class HomeTimerWidget extends StatelessWidget {
     required this.onToggle,
     this.onPause,
     this.onStop,
+    this.taskColor,
   });
 
   final String taskName;
@@ -24,6 +25,7 @@ class HomeTimerWidget extends StatelessWidget {
   final VoidCallback? onToggle;
   final VoidCallback? onPause;
   final VoidCallback? onStop;
+  final Color? taskColor;
 
   static const _dark = Color(0xFF111110);
   static const _light = Color(0xFFF5F1E8);
@@ -74,9 +76,20 @@ class HomeTimerWidget extends StatelessWidget {
                     ),
                   ),
                 ),
+                const SizedBox(width: 10),
+                if (taskColor != null) ...[
+                  Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      color: taskColor,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                ],
               ],
             ),
-
             const SizedBox(height: 22),
 
             Padding(

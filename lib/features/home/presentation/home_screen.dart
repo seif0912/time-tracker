@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/widgets/app_background.dart';
 import '../../../core/widgets/app_page_header.dart';
 import '../../tasks/data/task_providers.dart';
+import '../../tasks/presentation/selected_task_provider.dart';
 import '../../timer/data/time_entry_providers.dart';
 import '../../timer/domain/timer_state.dart';
 import '../../timer/presentation/timer_controller.dart';
@@ -14,22 +15,18 @@ import 'widgets/home_quick_actions.dart';
 import 'widgets/home_recent_entries.dart';
 import 'widgets/home_today_overview.dart';
 import 'widgets/home_ai_insights.dart';
+import '../../../core/theme/app_colors.dart';
 
-class HomeScreen extends ConsumerStatefulWidget {
+class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
-
-  @override
-  ConsumerState<HomeScreen> createState() => _HomeScreenState();
-}
-
-class _HomeScreenState extends ConsumerState<HomeScreen> {
-  int? _selectedTaskId;
 
   static const int _dailyGoalSeconds = 12 * 60 * 60;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final timerState = ref.watch(timerControllerProvider);
+    final selectedTaskId = ref.watch(selectedTaskIdProvider);
+
     final tasksAsync = ref.watch(userTasksProvider);
     final recentTasksAsync = ref.watch(recentlyTrackedTasksProvider);
     final todayStatsAsync = ref.watch(todayTimeStatsProvider);
@@ -43,7 +40,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     // Timer and task selection
     // ---------------------------------------------------------------
 
-    // An active or paused session always takes priority.
+    // A running or paused session always takes priority over selection.
     final runningSession = timerState.runningSession;
 
     final pausedSessions =
@@ -56,45 +53,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         runningSession ??
         (pausedSessions.isNotEmpty ? pausedSessions.first : null);
 
-    // Retain the last explicitly selected task when no session exists.
-    final selectedTaskId = selectedSession?.taskId ?? _selectedTaskId;
+    // When there is no active session, use the shared task selection.
+    final effectiveTaskId = selectedSession?.taskId ?? selectedTaskId;
 
-    final selectedTask = selectedTaskId != null
-        ? tasks.where((task) => task.id == selectedTaskId).firstOrNull
+    final selectedTask = effectiveTaskId != null
+        ? tasks.where((task) => task.id == effectiveTaskId).firstOrNull
         : null;
 
+    // Fallback to the first task only when nothing is selected.
     final taskToDisplay =
-        selectedTask ??
-        (selectedSession == null && _selectedTaskId == null && tasks.isNotEmpty
-            ? tasks.first
-            : null);
+        selectedTask ?? (tasks.isNotEmpty ? tasks.first : null);
 
     final isRunning = selectedSession?.status == TimerStatus.running;
     final isPaused = selectedSession?.status == TimerStatus.paused;
 
     final elapsedSeconds = selectedSession?.totalElapsedSeconds ?? 0;
 
-    // A paused session also blocks starting another task.
+    // Any existing session, including paused, blocks another task.
     final hasAnySession = timerState.sessions.isNotEmpty;
 
     // ---------------------------------------------------------------
     // Recently tracked tasks
     // ---------------------------------------------------------------
 
+    final activeTaskIds = tasks.map((task) => task.id).toSet();
+
     final recentItems = recentTasks.map((task) {
+      final isTaskActive = activeTaskIds.contains(task.taskId);
+
       return RecentTimeEntryItem(
         taskId: task.taskId,
         taskName: task.taskName,
         categoryName: task.category,
         icon: _categoryIcon(task.category),
         totalDuration: _formatDuration(task.totalDurationSeconds),
-        onResume: hasAnySession
+        onResume: !isTaskActive || hasAnySession
             ? null
             : () {
-                setState(() {
-                  _selectedTaskId = task.taskId;
-                });
-
+                ref.read(selectedTaskIdProvider.notifier).select(task.taskId);
                 timerController.start(taskId: task.taskId);
               },
       );
@@ -110,8 +106,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     final hourlySeconds = todayStats?.hourlySeconds ?? List<int>.filled(24, 0);
 
-    // Normalize hourly activity against the busiest hour.
-    // This keeps the busiest bar at full height.
     final maxHourlySeconds = hourlySeconds.fold<int>(
       0,
       (maximum, seconds) => seconds > maximum ? seconds : maximum,
@@ -119,7 +113,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     final hourlyActivity = hourlySeconds.map((seconds) {
       if (maxHourlySeconds == 0) return 0.0;
-
       return seconds / maxHourlySeconds;
     }).toList();
 
@@ -138,6 +131,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             AppPageHeader(
               title: 'Good Morning',
               subtitle: 'Small Steps, Big Progress.',
+              subtitleBelowHeader: false,
               titleStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
                 fontSize: 16,
                 fontWeight: FontWeight.w400,
@@ -152,85 +146,98 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
 
             Expanded(
-              child: SingleChildScrollView(
-                physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Timer
-                    HomeTimerWidget(
-                      taskName:
-                          taskToDisplay?.name ??
-                          (tasksAsync.isLoading
-                              ? 'Loading tasks...'
-                              : 'No tasks yet'),
-                      taskIcon: _categoryIcon(taskToDisplay?.category),
-                      elapsedTime: _formatClockDuration(elapsedSeconds),
-                      isRunning: isRunning,
-                      isPaused: isPaused,
-                      onToggle: taskToDisplay == null
-                          ? null
-                          : () {
-                              setState(() {
-                                _selectedTaskId = taskToDisplay.id;
-                              });
+              child: RefreshIndicator(
+                onRefresh: () => _refreshHome(ref),
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics(),
+                  ),
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Timer
+                      HomeTimerWidget(
+                        taskName:
+                            taskToDisplay?.name ??
+                            (tasksAsync.isLoading
+                                ? 'Loading tasks...'
+                                : 'No tasks yet'),
+                        taskIcon: _categoryIcon(taskToDisplay?.category),
+                        elapsedTime: _formatClockDuration(elapsedSeconds),
+                        isRunning: isRunning,
+                        taskColor: taskToDisplay == null
+                            ? null
+                            : _parseTaskColor(taskToDisplay.color),
 
-                              if (isPaused) {
-                                timerController.resume(taskToDisplay.id);
-                              } else {
-                                timerController.start(taskId: taskToDisplay.id);
-                              }
-                            },
-                      onPause: taskToDisplay == null
-                          ? null
-                          : () => timerController.pause(taskToDisplay.id),
-                      onStop: taskToDisplay == null
-                          ? null
-                          : () async {
-                              // Keep this task selected after stopping.
-                              setState(() {
-                                _selectedTaskId = taskToDisplay.id;
-                              });
+                        isPaused: isPaused,
+                        onToggle: taskToDisplay == null
+                            ? null
+                            : () {
+                                final taskId = taskToDisplay.id;
 
-                              await timerController.stop(taskToDisplay.id);
+                                if (isPaused) {
+                                  timerController.resume(taskId);
+                                } else {
+                                  ref
+                                      .read(selectedTaskIdProvider.notifier)
+                                      .select(taskId);
 
-                              ref.invalidate(recentlyTrackedTasksProvider);
+                                  timerController.start(taskId: taskId);
+                                }
+                              },
+                        onPause: selectedSession == null
+                            ? null
+                            : () =>
+                                  timerController.pause(selectedSession.taskId),
+                        onStop: selectedSession == null
+                            ? null
+                            : () async {
+                                final taskId = selectedSession.taskId;
 
-                              ref.invalidate(todayTimeStatsProvider);
-                            },
-                    ),
+                                await timerController.stop(taskId);
 
-                    const SizedBox(height: 16),
+                                // Retain the task after stopping.
+                                ref
+                                    .read(selectedTaskIdProvider.notifier)
+                                    .select(taskId);
 
-                    // Quick actions
-                    HomeQuickActions(
-                      onAddTask: () {},
-                      onAddTime: () {},
-                      onSwitchTask: () {},
-                      onMore: () {},
-                    ),
+                                ref.invalidate(recentlyTrackedTasksProvider);
+                                ref.invalidate(todayTimeStatsProvider);
+                              },
+                      ),
 
-                    const SizedBox(height: 16),
+                      const SizedBox(height: 16),
 
-                    // Recently tracked tasks
-                    HomeRecentEntries(entries: recentItems, onViewAll: () {}),
+                      // Quick actions
+                      HomeQuickActions(
+                        onAddTask: () {},
+                        onAddTime: () {},
+                        onSwitchTask: () {},
+                        onMore: () {},
+                      ),
 
-                    const SizedBox(height: 16),
+                      const SizedBox(height: 16),
 
-                    // Today's real tracking statistics
-                    HomeTodayOverview(
-                      totalTime: _formatClockHoursMinutes(todayTotalSeconds),
-                      goalTime: '12h',
-                      progress: todayProgress,
-                      hourlyActivity: hourlyActivity,
-                    ),
+                      // Recently tracked tasks
+                      HomeRecentEntries(entries: recentItems, onViewAll: () {}),
 
-                    const SizedBox(height: 16),
+                      const SizedBox(height: 16),
 
-                    // AI Insights
-                    HomeAiInsights(onTap: () => context.push('/upgrade')),
-                  ],
+                      // Today's real tracking statistics
+                      HomeTodayOverview(
+                        totalTime: _formatClockHoursMinutes(todayTotalSeconds),
+                        goalTime: '12h',
+                        progress: todayProgress,
+                        hourlyActivity: hourlyActivity,
+                      ),
+
+                      const SizedBox(height: 16),
+
+                      // AI Insights
+                      HomeAiInsights(onTap: () => context.push('/upgrade')),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -293,5 +300,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       default:
         return Icons.work_outline_rounded;
     }
+  }
+
+  static Color _parseTaskColor(String? value) {
+    if (value == null || value.isEmpty) {
+      return AppColors.primary;
+    }
+
+    final hex = value.replaceFirst('#', '');
+    final normalized = hex.length == 6 ? 'FF$hex' : hex;
+    final parsed = int.tryParse(normalized, radix: 16);
+
+    return parsed == null ? AppColors.primary : Color(parsed);
+  }
+
+  Future<void> _refreshHome(WidgetRef ref) async {
+    ref.invalidate(userTasksProvider);
+    ref.invalidate(recentlyTrackedTasksProvider);
+    ref.invalidate(todayTimeStatsProvider);
+
+    await Future.wait([
+      ref.read(userTasksProvider.future),
+      ref.read(recentlyTrackedTasksProvider.future),
+      ref.read(todayTimeStatsProvider.future),
+    ]);
   }
 }

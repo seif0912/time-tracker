@@ -9,6 +9,7 @@ abstract final class AppColors {
   static const lightSurface = Color(0xFFFFFFFF);
   static const lightElevated = Color(0xFFF3EFE6);
   static const lightBorder = Color(0xFFE3DED2);
+  static const cream = Color(0xFFF3EFE6);
 
   static const lightText = Color(0xFF171717);
   static const lightSecondaryText = Color(0xFF55534D);

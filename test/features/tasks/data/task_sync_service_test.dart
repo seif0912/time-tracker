@@ -182,7 +182,10 @@ void main() {
 
       await syncService.syncTasks('user-1');
 
-      final task = await repository.getTaskBySyncId('remote-task');
+      final task = await repository.getTaskBySyncId(
+        syncId: 'remote-task',
+        userId: 'user-1',
+      );
 
       expect(task, isNotNull);
       expect(task!.userId, 'user-1');
@@ -218,7 +221,10 @@ void main() {
 
       await syncService.syncTasks('user-1');
 
-      final task = await repository.getTaskBySyncId('remote-task');
+      final task = await repository.getTaskBySyncId(
+        syncId: 'remote-task',
+        userId: 'user-1',
+      );
 
       expect(task, isNotNull);
       expect(task!.archived, true);
@@ -249,7 +255,10 @@ void main() {
 
       await syncService.syncTasks('user-1');
 
-      final task = await repository.getTaskBySyncId('deleted-task');
+      final task = await repository.getTaskBySyncId(
+        syncId: 'deleted-task',
+        userId: 'user-1',
+      );
 
       expect(task, isNotNull);
       expect(task!.deletedAt, deletedAt);
@@ -438,7 +447,10 @@ void main() {
 
       await syncService.syncTasks('user-1');
 
-      final task = await repository.getTaskBySyncId('task-1');
+      final task = await repository.getTaskBySyncId(
+        syncId: 'task-1',
+        userId: 'user-1',
+      );
 
       expect(task, isNull);
     });
@@ -457,7 +469,10 @@ void main() {
 
       await syncService.syncTasks('user-1');
 
-      final task = await repository.getTaskBySyncId('invalid-task');
+      final task = await repository.getTaskBySyncId(
+        syncId: 'invalid-task',
+        userId: 'user-1',
+      );
 
       expect(task, isNull);
     });
@@ -482,7 +497,10 @@ void main() {
 
         await syncService.syncTasks('user-1');
 
-        final task = await repository.getTaskBySyncId('task-1');
+        final task = await repository.getTaskBySyncId(
+          syncId: 'task-1',
+          userId: 'user-1',
+        );
 
         expect(task, isNotNull);
         expect(task!.description, isNull);

@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
+import '../../features/authentication/presentation/auth_controller.dart';
 
 class MainNavigationShell extends StatelessWidget {
   const MainNavigationShell({super.key, required this.navigationShell});
@@ -192,12 +195,14 @@ class _NavigationItem extends StatelessWidget {
   }
 }
 
-class _SettingsDrawer extends StatelessWidget {
+class _SettingsDrawer extends ConsumerWidget {
   const _SettingsDrawer();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final authState = ref.watch(authControllerProvider);
+    final isSigningOut = authState.isLoading;
 
     return Drawer(
       child: SafeArea(
@@ -232,6 +237,27 @@ class _SettingsDrawer extends StatelessWidget {
                 onTap: () {
                   Navigator.of(context).pop();
                   context.push('/background-testing');
+                },
+              ),
+              const Spacer(),
+              const Divider(),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  Icons.logout_rounded,
+                  color: theme.colorScheme.error,
+                ),
+                title: Text(
+                  'Log out',
+                  style: TextStyle(
+                    color: theme.colorScheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                enabled: !isSigningOut,
+                onTap: () async {
+                  Navigator.of(context).pop();
+                  await ref.read(authControllerProvider.notifier).signOut();
                 },
               ),
             ],

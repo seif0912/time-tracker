@@ -54,13 +54,15 @@ class TaskRepository {
         );
   }
 
-  Future<void> archiveTask(int id) {
-    return (database.update(
+  Future<void> archiveTask(int id) async {
+    final now = DateTime.now();
+
+    await (database.update(
       database.tasks,
     )..where((task) => task.id.equals(id))).write(
       TasksCompanion(
         archived: const Value(true),
-        updatedAt: Value(DateTime.now()),
+        updatedAt: Value(now),
         syncStatus: Value(SyncStatus.pendingUpdate.name),
       ),
     );
@@ -90,10 +92,14 @@ class TaskRepository {
     )..where((task) => task.id.equals(id))).getSingleOrNull();
   }
 
-  Future<Task?> getTaskBySyncId(String syncId) {
-    return (database.select(
-      database.tasks,
-    )..where((task) => task.syncId.equals(syncId))).getSingleOrNull();
+  Future<Task?> getTaskBySyncId({
+    required String syncId,
+    required String userId,
+  }) {
+    return (database.select(database.tasks)..where(
+          (task) => task.syncId.equals(syncId) & task.userId.equals(userId),
+        ))
+        .getSingleOrNull();
   }
 
   Future<void> insertRemoteTask({
@@ -217,13 +223,15 @@ class TaskRepository {
         .get();
   }
 
-  Future<void> restoreTask(int id) {
-    return (database.update(
+  Future<void> restoreTask(int id) async {
+    final now = DateTime.now();
+
+    await (database.update(
       database.tasks,
     )..where((task) => task.id.equals(id))).write(
       TasksCompanion(
         archived: const Value(false),
-        updatedAt: Value(DateTime.now()),
+        updatedAt: Value(now),
         syncStatus: Value(SyncStatus.pendingUpdate.name),
       ),
     );
@@ -251,5 +259,19 @@ class TaskRepository {
     return (database.select(
       database.tasks,
     )..where((task) => task.userId.equals(userId))).get();
+  }
+
+  Future<void> setTaskCompleted(int id, bool completed) async {
+    final now = DateTime.now();
+
+    await (database.update(
+      database.tasks,
+    )..where((task) => task.id.equals(id))).write(
+      TasksCompanion(
+        completed: Value(completed),
+        updatedAt: Value(now),
+        syncStatus: Value(SyncStatus.pendingUpdate.name),
+      ),
+    );
   }
 }
