@@ -33,6 +33,7 @@ class ActiveTimerRepository {
     final companion = ActiveTimersCompanion(
       userId: Value(userId),
       taskId: Value(session.taskId),
+      sessionSyncId: Value(session.sessionSyncId),
       status: Value(session.status.name),
       startedAt: Value(session.startedAt),
       currentSegmentStartedAt: Value(session.currentSegmentStartedAt),
@@ -67,6 +68,7 @@ class ActiveTimerRepository {
 
   TimerSessionState toSession(ActiveTimer timer) {
     return TimerSessionState(
+      sessionSyncId: timer.sessionSyncId!,
       status: TimerStatus.values.byName(timer.status),
       accumulatedSeconds: timer.accumulatedSeconds,
       currentElapsedSeconds: _calculateCurrentElapsed(timer),

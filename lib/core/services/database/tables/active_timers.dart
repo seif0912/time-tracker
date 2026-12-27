@@ -7,6 +7,9 @@ class ActiveTimers extends Table {
 
   IntColumn get taskId => integer()();
 
+  /// Stable identifier shared with the completed TimeEntry.
+  TextColumn get sessionSyncId => text().nullable()();
+
   TextColumn get status => text()();
 
   DateTimeColumn get startedAt => dateTime()();

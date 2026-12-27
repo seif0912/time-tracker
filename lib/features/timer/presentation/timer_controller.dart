@@ -72,6 +72,7 @@ class TimerController extends Notifier<TimerState> {
 
   Future<void> _saveSegment({
     required int taskId,
+    required String sessionSyncId,
     required DateTime startedAt,
     required DateTime endedAt,
     required int durationSeconds,
@@ -85,6 +86,7 @@ class TimerController extends Notifier<TimerState> {
         .createTimeEntrySegment(
           userId: userId,
           taskId: taskId,
+          sessionSyncId: sessionSyncId,
           startedAt: startedAt,
           endedAt: endedAt,
           durationSeconds: durationSeconds,
@@ -131,6 +133,7 @@ class TimerController extends Notifier<TimerState> {
     final session =
         existingSession ??
         TimerSessionState(
+          sessionSyncId: ref.read(syncIdGeneratorProvider).generate(),
           status: TimerStatus.running,
           startedAt: now,
           currentSegmentStartedAt: now,
@@ -216,6 +219,7 @@ class TimerController extends Notifier<TimerState> {
     unawaited(
       _saveSegment(
         taskId: taskId,
+        sessionSyncId: session.sessionSyncId,
         startedAt: segmentStart,
         endedAt: now,
         durationSeconds: segmentDuration,
@@ -301,7 +305,7 @@ class TimerController extends Notifier<TimerState> {
 
     if (userId == null) return;
 
-    final syncId = ref.read(syncIdGeneratorProvider).generate();
+    final syncId = session.sessionSyncId;
     final repository = ref.read(timeEntryRepositoryProvider);
 
     await repository.completeTimeEntry(

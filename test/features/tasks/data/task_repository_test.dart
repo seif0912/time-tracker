@@ -766,6 +766,111 @@ void main() {
       expect(tasks.first.id, newerId);
       expect(tasks.last.id, olderId);
     });
+    group('deleted task protection', () {
+      final operations = <String, Future<void> Function(int)>{
+        'archiveTask': (id) => repository.archiveTask(id),
+        'deleteTask': (id) => repository.deleteTask(id),
+        'updateTask': (id) => repository.updateTask(
+          id: id,
+          name: 'Should not update',
+          description: 'Should not update',
+        ),
+        'restoreTask': (id) => repository.restoreTask(id),
+        'toggleFavorite': (id) => repository.toggleFavorite(id),
+        'setTaskCompleted': (id) => repository.setTaskCompleted(id, true),
+      };
+
+      for (final operation in operations.entries) {
+        test('${operation.key} rejects a deleted task', () async {
+          final id = await repository.createTask(
+            name: 'Original task',
+            description: 'Original description',
+            syncId: 'task-1',
+            userId: 'user-1',
+          );
+
+          await repository.markTaskAsSynced(id);
+          await repository.deleteTask(id);
+
+          final before = await repository.getTaskById(id);
+
+          expect(before, isNotNull);
+          expect(before!.deletedAt, isNotNull);
+          expect(before.syncStatus, SyncStatus.pendingDelete.name);
+
+          await expectLater(operation.value(id), throwsA(isA<StateError>()));
+
+          final after = await repository.getTaskById(id);
+
+          expect(after, isNotNull);
+          expect(after!.name, before.name);
+          expect(after.description, before.description);
+          expect(after.archived, before.archived);
+          expect(after.favorite, before.favorite);
+          expect(after.completed, before.completed);
+          expect(after.deletedAt, before.deletedAt);
+          expect(after.updatedAt, before.updatedAt);
+          expect(after.syncStatus, SyncStatus.pendingDelete.name);
+        });
+      }
+
+      test('deleteTask does not overwrite the original deletedAt', () async {
+        final id = await repository.createTask(
+          name: 'Task',
+          syncId: 'task-1',
+          userId: 'user-1',
+        );
+
+        await repository.deleteTask(id);
+
+        final before = await repository.getTaskById(id);
+        expect(before, isNotNull);
+
+        await expectLater(
+          repository.deleteTask(id),
+          throwsA(isA<StateError>()),
+        );
+
+        final after = await repository.getTaskById(id);
+
+        expect(after, isNotNull);
+        expect(after!.deletedAt, before!.deletedAt);
+        expect(after.updatedAt, before.updatedAt);
+        expect(after.syncStatus, SyncStatus.pendingDelete.name);
+      });
+
+      test('mutation methods reject a nonexistent task', () async {
+        await expectLater(
+          repository.archiveTask(999999),
+          throwsA(isA<StateError>()),
+        );
+
+        await expectLater(
+          repository.deleteTask(999999),
+          throwsA(isA<StateError>()),
+        );
+
+        await expectLater(
+          repository.updateTask(id: 999999, name: 'Missing'),
+          throwsA(isA<StateError>()),
+        );
+
+        await expectLater(
+          repository.restoreTask(999999),
+          throwsA(isA<StateError>()),
+        );
+
+        await expectLater(
+          repository.toggleFavorite(999999),
+          throwsA(isA<StateError>()),
+        );
+
+        await expectLater(
+          repository.setTaskCompleted(999999, true),
+          throwsA(isA<StateError>()),
+        );
+      });
+    });
   });
   test('getAllTasksForUser returns active, archived, and deleted tasks '
       'for the requested user only', () async {

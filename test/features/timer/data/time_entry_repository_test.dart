@@ -115,6 +115,7 @@ void main() {
         id: deletedEntry!.id,
         taskId: deletedEntry.taskId,
         startedAt: deletedEntry.startedAt,
+        source: deletedEntry.source,
         endedAt: deletedEntry.endedAt,
         durationSeconds: deletedEntry.durationSeconds,
         createdAt: deletedEntry.createdAt,
@@ -453,6 +454,225 @@ void main() {
 
       expect(entry, isNull);
     });
+
+    test('createTimeEntry defaults source to tracked', () async {
+      final now = DateTime(2026, 12, 19, 10);
+
+      final entry = await repository.createTimeEntry(
+        taskId: 1,
+        syncId: 'test-tracked-entry',
+        userId: 'user-1',
+        startedAt: now,
+        endedAt: now.add(const Duration(hours: 1)),
+        durationSeconds: 3600,
+      );
+
+      expect(entry.source, 'tracked');
+    });
+
+    test('stores an explicitly specified manual source', () async {
+      final now = DateTime(2026, 12, 19, 10);
+
+      final id = await database
+          .into(database.timeEntries)
+          .insert(
+            TimeEntriesCompanion.insert(
+              syncId: 'test-manual-entry',
+              userId: 'user-1',
+              taskId: 1,
+              startedAt: now,
+              endedAt: Value(now.add(const Duration(hours: 2))),
+              durationSeconds: const Value(7200),
+              createdAt: now,
+              updatedAt: now,
+              syncStatus: SyncStatus.pendingCreate.name,
+              source: const Value('manual'),
+            ),
+          );
+
+      final entry = await (database.select(
+        database.timeEntries,
+      )..where((e) => e.id.equals(id))).getSingle();
+
+      expect(entry.source, 'manual');
+      expect(entry.durationSeconds, 7200);
+    });
+    test('createManualTimeEntry stores a manual entry', () async {
+      final startedAt = DateTime(2026, 12, 19, 9);
+      final endedAt = DateTime(2026, 12, 19, 11, 30);
+
+      final entry = await repository.createManualTimeEntry(
+        taskId: 1,
+        syncId: 'manual-entry-1',
+        userId: 'user-1',
+        startedAt: startedAt,
+        endedAt: endedAt,
+      );
+
+      expect(entry.source, 'manual');
+      expect(entry.startedAt, startedAt);
+      expect(entry.endedAt, endedAt);
+      expect(entry.durationSeconds, 9000);
+      expect(entry.syncStatus, SyncStatus.pendingCreate.name);
+      expect(entry.deletedAt, isNull);
+    });
+
+    test('createManualTimeEntry rejects an invalid time range', () async {
+      final startedAt = DateTime(2026, 12, 19, 11);
+      final endedAt = DateTime(2026, 12, 19, 10);
+
+      expect(
+        () => repository.createManualTimeEntry(
+          taskId: 1,
+          syncId: 'invalid-manual-entry',
+          userId: 'user-1',
+          startedAt: startedAt,
+          endedAt: endedAt,
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('createManualTimeEntry does not create time segments', () async {
+      final startedAt = DateTime(2026, 12, 19, 9);
+      final endedAt = DateTime(2026, 12, 19, 10);
+
+      await repository.createManualTimeEntry(
+        taskId: 1,
+        syncId: 'manual-entry-no-segments',
+        userId: 'user-1',
+        startedAt: startedAt,
+        endedAt: endedAt,
+      );
+
+      final segments = await database.select(database.timeEntrySegments).get();
+
+      expect(segments, isEmpty);
+    });
+    test('updates manual entry timestamps and recalculates duration', () async {
+      final startedAt = DateTime(2026, 12, 19, 9);
+      final endedAt = DateTime(2026, 12, 19, 10);
+
+      final entry = await repository.createManualTimeEntry(
+        taskId: 1,
+        syncId: 'manual-update-1',
+        userId: 'user-1',
+        startedAt: startedAt,
+        endedAt: endedAt,
+      );
+
+      final newStartedAt = DateTime(2026, 12, 19, 8, 30);
+      final newEndedAt = DateTime(2026, 12, 19, 11);
+
+      final updated = await repository.updateManualTimeEntry(
+        entryId: entry.id,
+        userId: 'user-1',
+        startedAt: newStartedAt,
+        endedAt: newEndedAt,
+      );
+
+      final result = await repository.getTimeEntryBySyncId('manual-update-1');
+
+      expect(updated, isTrue);
+      expect(result!.startedAt, newStartedAt);
+      expect(result.endedAt, newEndedAt);
+      expect(result.durationSeconds, 9000);
+      expect(result.syncStatus, SyncStatus.pendingUpdate.name);
+    });
+
+    test('does not allow editing a tracked session', () async {
+      final now = DateTime(2026, 12, 19, 9);
+
+      final entry = await repository.createTimeEntry(
+        taskId: 1,
+        syncId: 'tracked-protected-1',
+        userId: 'user-1',
+        startedAt: now,
+        endedAt: now.add(const Duration(hours: 1)),
+        durationSeconds: 3600,
+      );
+
+      final updated = await repository.updateManualTimeEntry(
+        entryId: entry.id,
+        userId: 'user-1',
+        startedAt: now,
+        endedAt: now.add(const Duration(hours: 2)),
+      );
+
+      expect(updated, isFalse);
+
+      final unchanged = await repository.getTimeEntryBySyncId(
+        'tracked-protected-1',
+      );
+
+      expect(unchanged!.durationSeconds, 3600);
+    });
+
+    test('does not allow editing another user manual entry', () async {
+      final now = DateTime(2026, 12, 19, 9);
+
+      final entry = await repository.createManualTimeEntry(
+        taskId: 1,
+        syncId: 'manual-protected-1',
+        userId: 'user-1',
+        startedAt: now,
+        endedAt: now.add(const Duration(hours: 1)),
+      );
+
+      final updated = await repository.updateManualTimeEntry(
+        entryId: entry.id,
+        userId: 'user-2',
+        startedAt: now,
+        endedAt: now.add(const Duration(hours: 2)),
+      );
+
+      expect(updated, isFalse);
+    });
+
+    test('does not allow editing a deleted manual entry', () async {
+      final now = DateTime(2026, 12, 19, 9);
+
+      final entry = await repository.createManualTimeEntry(
+        taskId: 1,
+        syncId: 'manual-deleted-1',
+        userId: 'user-1',
+        startedAt: now,
+        endedAt: now.add(const Duration(hours: 1)),
+      );
+
+      await repository.softDeleteTimeEntry(entryId: entry.id, userId: 'user-1');
+
+      final updated = await repository.updateManualTimeEntry(
+        entryId: entry.id,
+        userId: 'user-1',
+        startedAt: now,
+        endedAt: now.add(const Duration(hours: 2)),
+      );
+
+      expect(updated, isFalse);
+    });
+
+    test('rejects invalid manual entry update time range', () async {
+      final now = DateTime(2026, 12, 19, 9);
+
+      final entry = await repository.createManualTimeEntry(
+        taskId: 1,
+        syncId: 'manual-invalid-update-1',
+        userId: 'user-1',
+        startedAt: now,
+        endedAt: now.add(const Duration(hours: 1)),
+      );
+
+      expect(
+        () => repository.updateManualTimeEntry(
+          entryId: entry.id,
+          userId: 'user-1',
+          startedAt: now,
+          endedAt: now,
+        ),
+        throwsArgumentError,
+      );
+    });
   });
   test('history keeps time entries when their task is deleted', () async {
     final taskId = await database
@@ -494,5 +714,393 @@ void main() {
     expect(history.first.taskId, taskId);
     expect(history.first.taskName, 'Deleted Task');
     expect(history.first.durationSeconds, 3600);
+  });
+
+  test(
+    'completeTimeEntry attaches all paused segments to the same session',
+    () async {
+      final startedAt = DateTime(2026, 1, 1, 10);
+      final sessionSyncId = 'session-multiple-segments';
+
+      await repository.createTimeEntrySegment(
+        userId: 'user-1',
+        taskId: 1,
+        sessionSyncId: sessionSyncId,
+        startedAt: startedAt,
+        endedAt: startedAt.add(const Duration(minutes: 10)),
+        durationSeconds: 600,
+      );
+
+      await repository.createTimeEntrySegment(
+        userId: 'user-1',
+        taskId: 1,
+        sessionSyncId: sessionSyncId,
+        startedAt: startedAt.add(const Duration(minutes: 20)),
+        endedAt: startedAt.add(const Duration(minutes: 35)),
+        durationSeconds: 900,
+      );
+
+      final entry = await repository.completeTimeEntry(
+        taskId: 1,
+        syncId: sessionSyncId,
+        userId: 'user-1',
+        startedAt: startedAt,
+        endedAt: startedAt.add(const Duration(minutes: 35)),
+        durationSeconds: 1500,
+      );
+
+      final segments = await (database.select(
+        database.timeEntrySegments,
+      )..where((segment) => segment.sessionSyncId.equals(sessionSyncId))).get();
+
+      expect(segments, hasLength(2));
+      expect(
+        segments.every((segment) => segment.timeEntryId == entry.id),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'completeTimeEntry links the final running segment to its parent',
+    () async {
+      final startedAt = DateTime(2026, 1, 1, 10);
+      final endedAt = startedAt.add(const Duration(minutes: 30));
+
+      final entry = await repository.completeTimeEntry(
+        taskId: 1,
+        syncId: 'session-final-segment',
+        userId: 'user-1',
+        startedAt: startedAt,
+        endedAt: endedAt,
+        durationSeconds: 1800,
+        segmentStartedAt: startedAt,
+        segmentDurationSeconds: 1800,
+      );
+
+      final segments =
+          await (database.select(database.timeEntrySegments)..where(
+                (segment) =>
+                    segment.sessionSyncId.equals('session-final-segment'),
+              ))
+              .get();
+
+      expect(segments, hasLength(1));
+      expect(segments.first.timeEntryId, entry.id);
+      expect(segments.first.durationSeconds, 1800);
+    },
+  );
+
+  test(
+    'completeTimeEntry does not attach segments from another session',
+    () async {
+      final startedAt = DateTime(2026, 1, 1, 10);
+
+      await repository.createTimeEntrySegment(
+        userId: 'user-1',
+        taskId: 1,
+        sessionSyncId: 'session-other',
+        startedAt: startedAt,
+        endedAt: startedAt.add(const Duration(minutes: 5)),
+        durationSeconds: 300,
+      );
+
+      await repository.createTimeEntrySegment(
+        userId: 'user-1',
+        taskId: 1,
+        sessionSyncId: 'session-current',
+        startedAt: startedAt.add(const Duration(minutes: 10)),
+        endedAt: startedAt.add(const Duration(minutes: 20)),
+        durationSeconds: 600,
+      );
+
+      final entry = await repository.completeTimeEntry(
+        taskId: 1,
+        syncId: 'session-current',
+        userId: 'user-1',
+        startedAt: startedAt,
+        endedAt: startedAt.add(const Duration(minutes: 20)),
+        durationSeconds: 600,
+      );
+
+      final otherSegments =
+          await (database.select(database.timeEntrySegments)..where(
+                (segment) => segment.sessionSyncId.equals('session-other'),
+              ))
+              .get();
+
+      final currentSegments =
+          await (database.select(database.timeEntrySegments)..where(
+                (segment) => segment.sessionSyncId.equals('session-current'),
+              ))
+              .get();
+
+      expect(otherSegments, hasLength(1));
+      expect(otherSegments.first.timeEntryId, isNull);
+
+      expect(currentSegments, hasLength(1));
+      expect(currentSegments.first.timeEntryId, entry.id);
+    },
+  );
+
+  test(
+    'completeTimeEntry preserves legacy segments without session identifiers',
+    () async {
+      final startedAt = DateTime(2026, 1, 1, 10);
+
+      // Simulate a segment created before session linking was introduced.
+      await database
+          .into(database.timeEntrySegments)
+          .insert(
+            TimeEntrySegmentsCompanion.insert(
+              userId: 'user-1',
+              taskId: 1,
+              startedAt: startedAt,
+              endedAt: startedAt.add(const Duration(minutes: 5)),
+              durationSeconds: 300,
+            ),
+          );
+
+      final entry = await repository.completeTimeEntry(
+        taskId: 1,
+        syncId: 'session-new',
+        userId: 'user-1',
+        startedAt: startedAt,
+        endedAt: startedAt.add(const Duration(minutes: 15)),
+        durationSeconds: 900,
+      );
+
+      final allSegments = await database
+          .select(database.timeEntrySegments)
+          .get();
+
+      expect(allSegments, hasLength(1));
+      expect(allSegments.first.sessionSyncId, isNull);
+      expect(allSegments.first.timeEntryId, isNull);
+      expect(allSegments.first.durationSeconds, 300);
+
+      final createdEntry = await repository.getTimeEntryBySyncId('session-new');
+
+      expect(createdEntry, isNotNull);
+      expect(createdEntry!.id, entry.id);
+    },
+  );
+
+  group('getTimeEntryWithSegments', () {
+    test(
+      'returns a session with its segments in chronological order',
+      () async {
+        final startedAt = DateTime(2026, 1, 1, 10);
+        final entry = await repository.completeTimeEntry(
+          taskId: 1,
+          syncId: 'session-details',
+          userId: 'user-1',
+          startedAt: startedAt,
+          endedAt: startedAt.add(const Duration(minutes: 40)),
+          durationSeconds: 1500,
+        );
+
+        // Insert the segments and link them to the existing session.
+        for (final interval in [
+          (
+            start: startedAt.add(const Duration(minutes: 20)),
+            end: startedAt.add(const Duration(minutes: 35)),
+            duration: 900,
+          ),
+          (
+            start: startedAt,
+            end: startedAt.add(const Duration(minutes: 10)),
+            duration: 600,
+          ),
+        ]) {
+          await database
+              .into(database.timeEntrySegments)
+              .insert(
+                TimeEntrySegmentsCompanion.insert(
+                  userId: 'user-1',
+                  taskId: 1,
+                  sessionSyncId: const Value('session-details'),
+                  timeEntryId: Value(entry.id),
+                  startedAt: interval.start,
+                  endedAt: interval.end,
+                  durationSeconds: interval.duration,
+                ),
+              );
+        }
+
+        final result = await repository.getTimeEntryWithSegments(
+          entryId: entry.id,
+          userId: 'user-1',
+        );
+
+        expect(result, isNotNull);
+        expect(result!.entry.id, entry.id);
+        expect(result.segments, hasLength(2));
+        expect(result.segments.first.startedAt, startedAt);
+        expect(
+          result.segments.last.startedAt,
+          startedAt.add(const Duration(minutes: 20)),
+        );
+      },
+    );
+
+    test('returns null when the session belongs to another user', () async {
+      final now = DateTime(2026, 1, 1, 10);
+
+      final entry = await repository.createTimeEntry(
+        taskId: 1,
+        syncId: 'private-session',
+        userId: 'user-1',
+        startedAt: now,
+        endedAt: now.add(const Duration(minutes: 10)),
+        durationSeconds: 600,
+      );
+
+      final result = await repository.getTimeEntryWithSegments(
+        entryId: entry.id,
+        userId: 'user-2',
+      );
+
+      expect(result, isNull);
+    });
+
+    test('returns null for a deleted session', () async {
+      final now = DateTime(2026, 1, 1, 10);
+
+      final entry = await repository.createTimeEntry(
+        taskId: 1,
+        syncId: 'deleted-session',
+        userId: 'user-1',
+        startedAt: now,
+        endedAt: now.add(const Duration(minutes: 10)),
+        durationSeconds: 600,
+      );
+
+      await repository.updateFromRemote(
+        id: entry.id,
+        taskId: entry.taskId,
+        startedAt: entry.startedAt,
+        endedAt: entry.endedAt,
+        source: entry.source,
+        durationSeconds: entry.durationSeconds,
+        createdAt: entry.createdAt,
+        updatedAt: now.add(const Duration(minutes: 1)),
+        deletedAt: now.add(const Duration(minutes: 1)),
+      );
+
+      final result = await repository.getTimeEntryWithSegments(
+        entryId: entry.id,
+        userId: 'user-1',
+      );
+
+      expect(result, isNull);
+    });
+    test('creates tracked time entries with tracked source', () async {
+      final now = DateTime(2026, 1, 1, 10);
+      final entry = await repository.createTimeEntry(
+        taskId: 1,
+        syncId: 'tracked-source-test',
+        userId: "user-1",
+        startedAt: now,
+        endedAt: now.add(const Duration(minutes: 10)),
+        durationSeconds: 600,
+      );
+
+      expect(entry.source, 'tracked');
+    });
+    test('completes tracked sessions with tracked source', () async {
+      final now = DateTime(2026, 1, 1, 10);
+      final entry = await repository.completeTimeEntry(
+        taskId: 1,
+        syncId: 'completed-source-test',
+        userId: "user-1",
+        startedAt: now,
+        endedAt: now.add(const Duration(minutes: 10)),
+        durationSeconds: 600,
+      );
+
+      expect(entry.source, 'tracked');
+    });
+  });
+  group('softDeleteTimeEntry', () {
+    var userId = 'user-1';
+    var taskId = 1;
+    test('soft-deletes an existing session', () async {
+      final entry = await repository.createTimeEntry(
+        taskId: taskId,
+        syncId: 'delete-test-session',
+        userId: userId,
+        startedAt: DateTime(2026, 12, 18, 10),
+        endedAt: DateTime(2026, 12, 18, 11),
+        durationSeconds: 3600,
+      );
+
+      final result = await repository.softDeleteTimeEntry(
+        entryId: entry.id,
+        userId: userId,
+      );
+
+      expect(result, isTrue);
+
+      final deletedEntry = await repository.getTimeEntryBySyncId(
+        'delete-test-session',
+      );
+
+      expect(deletedEntry, isNotNull);
+      expect(deletedEntry!.deletedAt, isNotNull);
+      expect(deletedEntry.syncStatus, SyncStatus.pendingDelete.name);
+
+      // Deleted sessions must not appear in normal history queries.
+      final entries = await repository.getEntriesForUser(userId);
+      expect(entries.any((e) => e.id == entry.id), isFalse);
+    });
+
+    test('does not delete another user\'s session', () async {
+      final entry = await repository.createTimeEntry(
+        taskId: taskId,
+        syncId: 'other-user-delete-test',
+        userId: userId,
+        startedAt: DateTime(2026, 12, 18, 10),
+        endedAt: DateTime(2026, 12, 18, 11),
+        durationSeconds: 3600,
+      );
+
+      final result = await repository.softDeleteTimeEntry(
+        entryId: entry.id,
+        userId: 'another-user',
+      );
+
+      expect(result, isFalse);
+
+      final unchangedEntry = await repository.getTimeEntryBySyncId(
+        'other-user-delete-test',
+      );
+
+      expect(unchangedEntry!.deletedAt, isNull);
+    });
+
+    test('does not delete an already deleted session again', () async {
+      final entry = await repository.createTimeEntry(
+        taskId: taskId,
+        syncId: 'repeated-delete-test',
+        userId: userId,
+        startedAt: DateTime(2026, 12, 18, 10),
+        endedAt: DateTime(2026, 12, 18, 11),
+        durationSeconds: 3600,
+      );
+
+      final firstResult = await repository.softDeleteTimeEntry(
+        entryId: entry.id,
+        userId: userId,
+      );
+
+      final secondResult = await repository.softDeleteTimeEntry(
+        entryId: entry.id,
+        userId: userId,
+      );
+
+      expect(firstResult, isTrue);
+      expect(secondResult, isFalse);
+    });
   });
 }

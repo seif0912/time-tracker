@@ -17,7 +17,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 11;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -31,9 +31,6 @@ class AppDatabase extends _$AppDatabase {
       }
 
       // Phase 1 sync schema.
-      //
-      // Development databases can be reset because this schema
-      // introduces the authenticated ownership/synchronization model.
       if (from < 3) {
         await m.addColumn(tasks, tasks.syncId);
         await m.addColumn(tasks, tasks.userId);
@@ -41,22 +38,55 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(tasks, tasks.syncStatus);
         await m.addColumn(tasks, tasks.deletedAt);
       }
+
       if (from < 4) {
         await m.addColumn(tasks, tasks.favorite);
       }
+
       if (from < 5) {
         await m.createTable(activeTimers);
       }
+
       if (from < 6) {
         await m.addColumn(tasks, tasks.category);
         await m.addColumn(tasks, tasks.color);
         await m.addColumn(tasks, tasks.estimatedDurationSeconds);
       }
+
       if (from < 7) {
         await m.createTable(timeEntrySegments);
       }
+
       if (from < 8) {
         await m.addColumn(tasks, tasks.completed);
+      }
+
+      if (from < 9) {
+        await m.addColumn(activeTimers, activeTimers.sessionSyncId);
+
+        // Preserve existing active timers by assigning each one
+        // a unique identifier.
+        await customStatement('''
+          UPDATE active_timers
+          SET session_sync_id = lower(hex(randomblob(16)))
+          WHERE session_sync_id IS NULL
+        ''');
+      }
+
+      if (from < 10) {
+        await m.addColumn(timeEntrySegments, timeEntrySegments.sessionSyncId);
+
+        await m.addColumn(timeEntrySegments, timeEntrySegments.timeEntryId);
+      }
+
+      if (from < 11) {
+        await m.addColumn(timeEntries, timeEntries.source);
+
+        await customStatement('''
+    UPDATE time_entries
+    SET source = 'tracked'
+    WHERE source IS NULL
+  ''');
       }
     },
   );

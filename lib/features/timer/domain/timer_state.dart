@@ -1,6 +1,10 @@
 enum TimerStatus { idle, running, paused }
 
 class TimerSessionState {
+  /// Stable identifier shared by the active timer, completed time entry,
+  /// and all segments belonging to this session.
+  final String sessionSyncId;
+
   final TimerStatus status;
   final int accumulatedSeconds;
   final int currentElapsedSeconds;
@@ -9,6 +13,7 @@ class TimerSessionState {
   final int taskId;
 
   const TimerSessionState({
+    required this.sessionSyncId,
     required this.status,
     required this.startedAt,
     required this.taskId,
@@ -20,6 +25,7 @@ class TimerSessionState {
   int get totalElapsedSeconds => accumulatedSeconds + currentElapsedSeconds;
 
   TimerSessionState copyWith({
+    String? sessionSyncId,
     TimerStatus? status,
     int? accumulatedSeconds,
     int? currentElapsedSeconds,
@@ -28,6 +34,7 @@ class TimerSessionState {
     int? taskId,
   }) {
     return TimerSessionState(
+      sessionSyncId: sessionSyncId ?? this.sessionSyncId,
       status: status ?? this.status,
       accumulatedSeconds: accumulatedSeconds ?? this.accumulatedSeconds,
       currentElapsedSeconds:

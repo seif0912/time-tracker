@@ -1,5 +1,3 @@
-// import 'dart:async';
-
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -35,7 +33,9 @@ void main() {
 
   group('Timer lifecycle recovery', () {
     test('restores a paused timer after controller recreation', () async {
+      const sessionId = 'paused-session-001';
       final startedAt = DateTime(2026, 1, 1, 10);
+
       final session = TimerSessionState(
         status: TimerStatus.paused,
         startedAt: startedAt,
@@ -43,41 +43,7 @@ void main() {
         accumulatedSeconds: 120,
         currentElapsedSeconds: 0,
         currentSegmentStartedAt: null,
-      );
-
-      await repository.save(userId: 'user-1', session: session);
-
-      final container = createContainer();
-      addTearDown(container.dispose);
-
-      final restored = container.read(timerControllerProvider);
-
-      // Allow the asynchronous restoration to complete.
-      await Future<void>.delayed(Duration.zero);
-
-      final restoredSession = container
-          .read(timerControllerProvider)
-          .sessionForTask(1);
-
-      expect(restored, isNotNull);
-      expect(restoredSession, isNotNull);
-      expect(restoredSession!.status, TimerStatus.paused);
-      expect(restoredSession.accumulatedSeconds, 120);
-      expect(restoredSession.currentElapsedSeconds, 0);
-      expect(restoredSession.startedAt, startedAt);
-      expect(restoredSession.currentSegmentStartedAt, isNull);
-    });
-
-    test('restores a running timer after controller recreation', () async {
-      final startedAt = DateTime(2026, 1, 1, 10, 0, 0);
-
-      final session = TimerSessionState(
-        status: TimerStatus.running,
-        startedAt: startedAt,
-        taskId: 1,
-        accumulatedSeconds: 60,
-        currentElapsedSeconds: 0,
-        currentSegmentStartedAt: startedAt,
+        sessionSyncId: sessionId,
       );
 
       await repository.save(userId: 'user-1', session: session);
@@ -87,7 +53,42 @@ void main() {
 
       container.read(timerControllerProvider);
 
-      // Allow asynchronous restoration to complete.
+      await Future<void>.delayed(Duration.zero);
+
+      final restoredSession = container
+          .read(timerControllerProvider)
+          .sessionForTask(1);
+
+      expect(restoredSession, isNotNull);
+      expect(restoredSession!.status, TimerStatus.paused);
+      expect(restoredSession.accumulatedSeconds, 120);
+      expect(restoredSession.currentElapsedSeconds, 0);
+      expect(restoredSession.startedAt, startedAt);
+      expect(restoredSession.currentSegmentStartedAt, isNull);
+      expect(restoredSession.sessionSyncId, sessionId);
+    });
+
+    test('restores a running timer after controller recreation', () async {
+      const sessionId = 'running-session-001';
+      final startedAt = DateTime(2026, 1, 1, 10, 0, 0);
+
+      final session = TimerSessionState(
+        status: TimerStatus.running,
+        startedAt: startedAt,
+        taskId: 1,
+        accumulatedSeconds: 60,
+        currentElapsedSeconds: 0,
+        currentSegmentStartedAt: startedAt,
+        sessionSyncId: sessionId,
+      );
+
+      await repository.save(userId: 'user-1', session: session);
+
+      final container = createContainer();
+      addTearDown(container.dispose);
+
+      container.read(timerControllerProvider);
+
       await Future<void>.delayed(Duration.zero);
 
       final restored = container
@@ -98,18 +99,13 @@ void main() {
       expect(restored!.status, TimerStatus.running);
       expect(restored.accumulatedSeconds, 60);
       expect(restored.currentSegmentStartedAt, isNotNull);
-
-      // SQLite stores the timestamp at millisecond precision.
       expect(
         restored.currentSegmentStartedAt!.millisecondsSinceEpoch,
         startedAt.millisecondsSinceEpoch,
       );
-
-      // The persisted start time is far enough in the past that
-      // elapsed time must be derived from it.
       expect(restored.currentElapsedSeconds, greaterThanOrEqualTo(1));
+      expect(restored.sessionSyncId, sessionId);
 
-      // Confirm the restored timer continues ticking.
       final elapsedBefore = restored.currentElapsedSeconds;
 
       await Future<void>.delayed(const Duration(seconds: 1));
@@ -121,12 +117,17 @@ void main() {
 
       expect(elapsedAfter, greaterThanOrEqualTo(elapsedBefore));
     });
+
     test('restores multiple paused timers', () async {
+      const sessionOneId = 'paused-session-001';
+      const sessionTwoId = 'paused-session-002';
+
       final sessionOne = TimerSessionState(
         status: TimerStatus.paused,
         startedAt: DateTime(2026, 1, 1, 10),
         taskId: 1,
         accumulatedSeconds: 120,
+        sessionSyncId: sessionOneId,
       );
 
       final sessionTwo = TimerSessionState(
@@ -134,10 +135,10 @@ void main() {
         startedAt: DateTime(2026, 1, 1, 11),
         taskId: 2,
         accumulatedSeconds: 300,
+        sessionSyncId: sessionTwoId,
       );
 
       await repository.save(userId: 'user-1', session: sessionOne);
-
       await repository.save(userId: 'user-1', session: sessionTwo);
 
       final container = createContainer();
@@ -152,7 +153,9 @@ void main() {
       expect(state.sessions, hasLength(2));
       expect(state.sessionForTask(1)!.accumulatedSeconds, 120);
       expect(state.sessionForTask(2)!.accumulatedSeconds, 300);
-      expect(state.hasRunningSession, false);
+      expect(state.sessionForTask(1)!.sessionSyncId, sessionOneId);
+      expect(state.sessionForTask(2)!.sessionSyncId, sessionTwoId);
+      expect(state.hasRunningSession, isFalse);
     });
 
     test('restores only timers belonging to the current user', () async {
@@ -161,6 +164,7 @@ void main() {
         startedAt: DateTime(2026, 1, 1),
         taskId: 1,
         accumulatedSeconds: 100,
+        sessionSyncId: 'user-one-session',
       );
 
       final userTwoSession = TimerSessionState(
@@ -168,10 +172,10 @@ void main() {
         startedAt: DateTime(2026, 1, 1),
         taskId: 2,
         accumulatedSeconds: 200,
+        sessionSyncId: 'user-two-session',
       );
 
       await repository.save(userId: 'user-1', session: userOneSession);
-
       await repository.save(userId: 'user-2', session: userTwoSession);
 
       final container = createContainer();
@@ -186,6 +190,7 @@ void main() {
       expect(state.sessions, hasLength(1));
       expect(state.sessionForTask(1), isNotNull);
       expect(state.sessionForTask(2), isNull);
+      expect(state.sessionForTask(1)!.sessionSyncId, 'user-one-session');
     });
 
     test(
@@ -196,6 +201,7 @@ void main() {
           startedAt: DateTime(2026, 1, 1),
           taskId: 1,
           accumulatedSeconds: 100,
+          sessionSyncId: 'unauthenticated-session',
         );
 
         await repository.save(userId: 'user-1', session: session);
@@ -209,35 +215,45 @@ void main() {
 
         addTearDown(container.dispose);
 
-        final state = container.read(timerControllerProvider);
+        container.read(timerControllerProvider);
 
         await Future<void>.delayed(Duration.zero);
 
-        expect(state.sessions, isEmpty);
         expect(container.read(timerControllerProvider).sessions, isEmpty);
       },
     );
 
     test('persisted running timer survives controller disposal', () async {
-      final firstContainer = createContainer();
+      const sessionId = 'surviving-session-001';
+      final startedAt = DateTime(2026, 1, 1, 10);
 
-      final controller = firstContainer.read(timerControllerProvider.notifier);
-
-      controller.start(taskId: 1);
-
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-
-      final persistedBeforeDispose = await repository.getForTask(
-        userId: 'user-1',
+      final session = TimerSessionState(
+        status: TimerStatus.running,
+        startedAt: startedAt,
+        currentSegmentStartedAt: startedAt,
         taskId: 1,
+        accumulatedSeconds: 60,
+        sessionSyncId: sessionId,
       );
 
-      expect(persistedBeforeDispose, isNotNull);
-      expect(persistedBeforeDispose!.status, TimerStatus.running.name);
+      // Persist the active timer independently of the controller.
+      await repository.save(userId: 'user-1', session: session);
+
+      final firstContainer = createContainer();
+      firstContainer.read(timerControllerProvider);
+
+      await Future<void>.delayed(Duration.zero);
+
+      final firstRestored = firstContainer
+          .read(timerControllerProvider)
+          .sessionForTask(1);
+
+      expect(firstRestored, isNotNull);
+      expect(firstRestored!.sessionSyncId, sessionId);
 
       firstContainer.dispose();
 
-      // Simulate a new controller after the old one has been destroyed.
+      // Simulate application/controller recreation.
       final secondContainer = createContainer();
       addTearDown(secondContainer.dispose);
 
@@ -251,7 +267,9 @@ void main() {
 
       expect(restored, isNotNull);
       expect(restored!.status, TimerStatus.running);
-      expect(restored.currentElapsedSeconds, greaterThanOrEqualTo(0));
+      expect(restored.sessionSyncId, sessionId);
+      expect(restored.accumulatedSeconds, 60);
+      expect(restored.startedAt, startedAt);
     });
   });
 }

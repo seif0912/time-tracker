@@ -1,211 +1,263 @@
+import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:time_tracker/core/services/database/app_database.dart';
+import 'package:time_tracker/core/services/database/database_provider.dart';
 import 'package:time_tracker/features/authentication/data/current_user_id_provider.dart';
+import 'package:time_tracker/features/tasks/data/task_repository.dart';
+import 'package:time_tracker/features/timer/data/active_timer_providers.dart';
+import 'package:time_tracker/features/timer/data/active_timer_repository.dart';
+import 'package:time_tracker/features/timer/data/time_entry_providers.dart';
+import 'package:time_tracker/features/timer/data/time_entry_repository.dart';
 import 'package:time_tracker/features/timer/domain/timer_state.dart';
 import 'package:time_tracker/features/timer/presentation/timer_controller.dart';
 
-import 'package:drift/native.dart';
+class TimerTestEnvironment {
+  final AppDatabase database;
+  final ProviderContainer container;
+  final ActiveTimerRepository activeTimerRepository;
+  final TimeEntryRepository timeEntryRepository;
+  final TaskRepository taskRepository;
 
-import 'package:time_tracker/core/services/database/app_database.dart';
-import 'package:time_tracker/features/timer/data/active_timer_providers.dart';
-import 'package:time_tracker/features/timer/data/active_timer_repository.dart';
+  TimerTestEnvironment({
+    required this.database,
+    required this.container,
+    required this.activeTimerRepository,
+    required this.timeEntryRepository,
+    required this.taskRepository,
+  });
 
-import 'package:time_tracker/features/timer/data/time_entry_providers.dart';
-import 'package:time_tracker/features/timer/data/time_entry_repository.dart';
+  Future<int> createTask({int taskNumber = 1}) {
+    return taskRepository.createTask(
+      name: 'Test Task $taskNumber',
+      syncId: 'test-task-sync-$taskNumber',
+      userId: 'test-user',
+    );
+  }
+
+  Future<void> dispose() async {
+    container.dispose();
+    await database.close();
+  }
+}
+
+Future<TimerTestEnvironment> createTimerTestEnvironment({
+  String? userId = 'test-user',
+}) async {
+  final database = AppDatabase.forTesting(NativeDatabase.memory());
+
+  final activeTimerRepository = ActiveTimerRepository(database);
+  final timeEntryRepository = TimeEntryRepository(database);
+  final taskRepository = TaskRepository(database);
+
+  final container = ProviderContainer(
+    overrides: [
+      currentUserIdProvider.overrideWithValue(userId),
+      databaseProvider.overrideWithValue(database),
+      activeTimerRepositoryProvider.overrideWithValue(activeTimerRepository),
+      timeEntryRepositoryProvider.overrideWithValue(timeEntryRepository),
+    ],
+  );
+
+  return TimerTestEnvironment(
+    database: database,
+    container: container,
+    activeTimerRepository: activeTimerRepository,
+    timeEntryRepository: timeEntryRepository,
+    taskRepository: taskRepository,
+  );
+}
 
 void main() {
   group('TimerController', () {
-    test('starts with an empty state', () {
-      final container = ProviderContainer(
-        overrides: [currentUserIdProvider.overrideWithValue(null)],
-      );
+    test('starts with an empty state', () async {
+      final env = await createTimerTestEnvironment(userId: null);
+      addTearDown(env.dispose);
 
-      addTearDown(container.dispose);
-
-      final state = container.read(timerControllerProvider);
+      final state = env.container.read(timerControllerProvider);
 
       expect(state.sessions, isEmpty);
       expect(state.runningSession, isNull);
     });
 
-    test('start creates a running session', () {
-      final container = ProviderContainer(
-        overrides: [currentUserIdProvider.overrideWithValue(null)],
-      );
+    test('start creates a running session with a stable ID', () async {
+      final env = await createTimerTestEnvironment(userId: null);
+      addTearDown(env.dispose);
 
-      addTearDown(container.dispose);
+      final taskId = await env.createTask();
+      final controller = env.container.read(timerControllerProvider.notifier);
 
-      final controller = container.read(timerControllerProvider.notifier);
+      await controller.start(taskId: taskId);
 
-      controller.start(taskId: 1);
-
-      final state = container.read(timerControllerProvider);
-      final session = state.sessionForTask(1);
+      final state = env.container.read(timerControllerProvider);
+      final session = state.sessionForTask(taskId);
 
       expect(session, isNotNull);
       expect(session!.status, TimerStatus.running);
-      expect(session.taskId, 1);
+      expect(session.taskId, taskId);
       expect(session.startedAt, isNotNull);
       expect(session.currentSegmentStartedAt, isNotNull);
+      expect(session.sessionSyncId, isNotEmpty);
       expect(state.hasRunningSession, isTrue);
     });
 
-    test('cannot start another task while a timer is running', () {
-      final container = ProviderContainer(
-        overrides: [currentUserIdProvider.overrideWithValue(null)],
-      );
+    test('cannot start another task while a timer is running', () async {
+      final env = await createTimerTestEnvironment();
+      addTearDown(env.dispose);
 
-      addTearDown(container.dispose);
+      final task1Id = await env.createTask(taskNumber: 1);
+      final task2Id = await env.createTask(taskNumber: 2);
 
-      final controller = container.read(timerControllerProvider.notifier);
+      final controller = env.container.read(timerControllerProvider.notifier);
 
-      controller.start(taskId: 1);
-      controller.start(taskId: 2);
+      await controller.start(taskId: task1Id);
+      await controller.start(taskId: task2Id);
 
-      final state = container.read(timerControllerProvider);
+      final state = env.container.read(timerControllerProvider);
 
       expect(state.sessions, hasLength(1));
-      expect(state.sessionForTask(1), isNotNull);
-      expect(state.sessionForTask(2), isNull);
+      expect(state.sessionForTask(task1Id), isNotNull);
+      expect(state.sessionForTask(task2Id), isNull);
     });
 
-    test('pause changes a running session to paused', () {
-      final container = ProviderContainer(
-        overrides: [currentUserIdProvider.overrideWithValue(null)],
-      );
+    test('pause changes a running session to paused', () async {
+      final env = await createTimerTestEnvironment(userId: null);
+      addTearDown(env.dispose);
 
-      addTearDown(container.dispose);
+      final taskId = await env.createTask();
+      final controller = env.container.read(timerControllerProvider.notifier);
 
-      final controller = container.read(timerControllerProvider.notifier);
+      await controller.start(taskId: taskId);
 
-      controller.start(taskId: 1);
-      controller.pause(1);
+      final originalId = env.container
+          .read(timerControllerProvider)
+          .sessionForTask(taskId)!
+          .sessionSyncId;
 
-      final session = container.read(timerControllerProvider).sessionForTask(1);
+      controller.pause(taskId);
+
+      final session = env.container
+          .read(timerControllerProvider)
+          .sessionForTask(taskId);
 
       expect(session, isNotNull);
       expect(session!.status, TimerStatus.paused);
       expect(session.currentSegmentStartedAt, isNull);
       expect(session.currentElapsedSeconds, 0);
+      expect(session.sessionSyncId, originalId);
     });
 
-    test('resume changes a paused session back to running', () {
-      final container = ProviderContainer(
-        overrides: [currentUserIdProvider.overrideWithValue(null)],
-      );
+    test('resume changes a paused session back to running', () async {
+      final env = await createTimerTestEnvironment(userId: null);
+      addTearDown(env.dispose);
 
-      addTearDown(container.dispose);
+      final taskId = await env.createTask();
+      final controller = env.container.read(timerControllerProvider.notifier);
 
-      final controller = container.read(timerControllerProvider.notifier);
+      await controller.start(taskId: taskId);
+      controller.pause(taskId);
 
-      controller.start(taskId: 1);
-      controller.pause(1);
-      controller.resume(1);
+      final originalId = env.container
+          .read(timerControllerProvider)
+          .sessionForTask(taskId)!
+          .sessionSyncId;
 
-      final session = container.read(timerControllerProvider).sessionForTask(1);
+      await controller.resume(taskId);
+
+      final session = env.container
+          .read(timerControllerProvider)
+          .sessionForTask(taskId);
 
       expect(session, isNotNull);
       expect(session!.status, TimerStatus.running);
       expect(session.currentSegmentStartedAt, isNotNull);
+      expect(session.sessionSyncId, originalId);
     });
 
-    test('reset removes the session', () {
-      final container = ProviderContainer(
-        overrides: [currentUserIdProvider.overrideWithValue(null)],
-      );
+    test('reset removes the session', () async {
+      final env = await createTimerTestEnvironment(userId: null);
+      addTearDown(env.dispose);
 
-      addTearDown(container.dispose);
+      final taskId = await env.createTask();
+      final controller = env.container.read(timerControllerProvider.notifier);
 
-      final controller = container.read(timerControllerProvider.notifier);
+      await controller.start(taskId: taskId);
+      controller.reset(taskId);
 
-      controller.start(taskId: 1);
-      controller.reset(1);
+      final state = env.container.read(timerControllerProvider);
 
-      final state = container.read(timerControllerProvider);
-
-      expect(state.sessionForTask(1), isNull);
+      expect(state.sessionForTask(taskId), isNull);
       expect(state.hasRunningSession, isFalse);
     });
-    test('start persists the active timer', () async {
-      final database = AppDatabase.forTesting(NativeDatabase.memory());
 
-      final repository = ActiveTimerRepository(database);
+    test('start persists the active timer with its session ID', () async {
+      final env = await createTimerTestEnvironment();
+      addTearDown(env.dispose);
 
-      final container = ProviderContainer(
-        overrides: [
-          currentUserIdProvider.overrideWithValue('test-user'),
-          activeTimerRepositoryProvider.overrideWithValue(repository),
-        ],
-      );
+      final taskId = await env.createTask();
+      final controller = env.container.read(timerControllerProvider.notifier);
 
-      addTearDown(() async {
-        container.dispose();
-        await database.close();
-      });
-
-      final controller = container.read(timerControllerProvider.notifier);
-
-      controller.start(taskId: 1);
+      await controller.start(taskId: taskId);
 
       await Future<void>.delayed(Duration.zero);
 
-      final timers = await repository.getForUser('test-user');
+      final sessionId = env.container
+          .read(timerControllerProvider)
+          .sessionForTask(taskId)!
+          .sessionSyncId;
+
+      final timers = await env.activeTimerRepository.getForUser('test-user');
 
       expect(timers, hasLength(1));
-      expect(timers.first.taskId, 1);
+      expect(timers.first.taskId, taskId);
       expect(timers.first.userId, 'test-user');
       expect(timers.first.status, TimerStatus.running.name);
+      expect(timers.first.sessionSyncId, sessionId);
     });
-    test('restores persisted active timers when created', () async {
-      final database = AppDatabase.forTesting(NativeDatabase.memory());
 
-      final repository = ActiveTimerRepository(database);
+    test('restores persisted active timers with their session ID', () async {
+      final env = await createTimerTestEnvironment();
+      addTearDown(env.dispose);
+
+      const persistedSessionId = 'persisted-session-001';
 
       final persistedSession = TimerSessionState(
         status: TimerStatus.paused,
         startedAt: DateTime.now().subtract(const Duration(minutes: 5)),
         taskId: 1,
         accumulatedSeconds: 120,
+        sessionSyncId: persistedSessionId,
       );
 
-      await repository.save(userId: 'test-user', session: persistedSession);
-
-      final container = ProviderContainer(
-        overrides: [
-          currentUserIdProvider.overrideWithValue('test-user'),
-          activeTimerRepositoryProvider.overrideWithValue(repository),
-        ],
+      await env.activeTimerRepository.save(
+        userId: 'test-user',
+        session: persistedSession,
       );
 
-      addTearDown(() async {
-        container.dispose();
-        await database.close();
-      });
-
-      // Creating/reading the controller triggers build().
-      container.read(timerControllerProvider);
-
-      // _restoreActiveTimers() runs asynchronously.
+      env.container.read(timerControllerProvider);
       await Future<void>.delayed(Duration.zero);
 
-      final state = container.read(timerControllerProvider);
-      final session = state.sessionForTask(1);
+      final session = env.container
+          .read(timerControllerProvider)
+          .sessionForTask(1);
 
       expect(session, isNotNull);
       expect(session!.status, TimerStatus.paused);
       expect(session.taskId, 1);
       expect(session.accumulatedSeconds, 120);
       expect(session.currentElapsedSeconds, 0);
+      expect(session.sessionSyncId, persistedSessionId);
     });
-    test('restores a running timer with derived elapsed time', () async {
-      final database = AppDatabase.forTesting(NativeDatabase.memory());
 
-      final repository = ActiveTimerRepository(database);
+    test('restores a running timer with derived elapsed time and ID', () async {
+      final env = await createTimerTestEnvironment();
+      addTearDown(env.dispose);
 
+      const persistedSessionId = 'persisted-session-002';
       final startedAt = DateTime.now().subtract(const Duration(seconds: 5));
 
-      await repository.save(
+      await env.activeTimerRepository.save(
         userId: 'test-user',
         session: TimerSessionState(
           status: TimerStatus.running,
@@ -213,27 +265,16 @@ void main() {
           currentSegmentStartedAt: startedAt,
           taskId: 1,
           accumulatedSeconds: 30,
+          sessionSyncId: persistedSessionId,
         ),
       );
 
-      final container = ProviderContainer(
-        overrides: [
-          currentUserIdProvider.overrideWithValue('test-user'),
-          activeTimerRepositoryProvider.overrideWithValue(repository),
-        ],
-      );
-
-      addTearDown(() async {
-        container.dispose();
-        await database.close();
-      });
-
-      container.read(timerControllerProvider);
-
+      env.container.read(timerControllerProvider);
       await Future<void>.delayed(Duration.zero);
 
-      final state = container.read(timerControllerProvider);
-      final session = state.sessionForTask(1);
+      final session = env.container
+          .read(timerControllerProvider)
+          .sessionForTask(1);
 
       expect(session, isNotNull);
       expect(session!.status, TimerStatus.running);
@@ -241,87 +282,64 @@ void main() {
       expect(session.accumulatedSeconds, 30);
       expect(session.currentElapsedSeconds, greaterThanOrEqualTo(5));
       expect(session.totalElapsedSeconds, greaterThanOrEqualTo(35));
+      expect(session.sessionSyncId, persistedSessionId);
     });
-    test('stop creates a time entry and removes the active timer', () async {
-      final database = AppDatabase.forTesting(NativeDatabase.memory());
 
-      final activeTimerRepository = ActiveTimerRepository(database);
-      final timeEntryRepository = TimeEntryRepository(database);
+    test(
+      'stop creates a time entry using the session ID and removes timer',
+      () async {
+        final env = await createTimerTestEnvironment();
+        addTearDown(env.dispose);
 
-      final container = ProviderContainer(
-        overrides: [
-          currentUserIdProvider.overrideWithValue('test-user'),
-          activeTimerRepositoryProvider.overrideWithValue(
-            activeTimerRepository,
-          ),
-          timeEntryRepositoryProvider.overrideWithValue(timeEntryRepository),
-        ],
-      );
+        final taskId = await env.createTask();
+        final controller = env.container.read(timerControllerProvider.notifier);
 
-      addTearDown(() async {
-        container.dispose();
-        await database.close();
-      });
+        await controller.start(taskId: taskId);
 
-      final controller = container.read(timerControllerProvider.notifier);
+        final sessionId = env.container
+            .read(timerControllerProvider)
+            .sessionForTask(taskId)!
+            .sessionSyncId;
 
-      controller.start(taskId: 1);
+        await Future<void>.delayed(const Duration(seconds: 1));
+        await controller.stop(taskId);
 
-      // Give the asynchronous persistence operation time to complete.
-      await Future<void>.delayed(Duration.zero);
+        final state = env.container.read(timerControllerProvider);
 
-      await Future<void>.delayed(const Duration(seconds: 1));
+        expect(state.sessionForTask(taskId), isNull);
 
-      await controller.stop(1);
+        final activeTimers = await env.activeTimerRepository.getForUser(
+          'test-user',
+        );
+        expect(activeTimers, isEmpty);
 
-      final state = container.read(timerControllerProvider);
+        final entries = await env.timeEntryRepository.getEntriesForUser(
+          'test-user',
+        );
 
-      expect(state.sessionForTask(1), isNull);
+        expect(entries, hasLength(1));
+        expect(entries.first.taskId, taskId);
+        expect(entries.first.syncId, sessionId);
+        expect(entries.first.durationSeconds, greaterThanOrEqualTo(1));
+        expect(entries.first.endedAt, isNotNull);
+      },
+    );
 
-      final activeTimers = await activeTimerRepository.getForUser('test-user');
-
-      expect(activeTimers, isEmpty);
-
-      final entries = await timeEntryRepository.getEntriesForUser('test-user');
-
-      expect(entries, hasLength(1));
-      expect(entries.first.taskId, 1);
-      expect(entries.first.durationSeconds, greaterThanOrEqualTo(1));
-      expect(entries.first.endedAt, isNotNull);
-    });
     test('pause and resume preserve accumulated time when stopped', () async {
-      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      final env = await createTimerTestEnvironment();
+      addTearDown(env.dispose);
 
-      final activeTimerRepository = ActiveTimerRepository(database);
-      final timeEntryRepository = TimeEntryRepository(database);
+      final taskId = await env.createTask();
+      final controller = env.container.read(timerControllerProvider.notifier);
 
-      final container = ProviderContainer(
-        overrides: [
-          currentUserIdProvider.overrideWithValue('test-user'),
-          activeTimerRepositoryProvider.overrideWithValue(
-            activeTimerRepository,
-          ),
-          timeEntryRepositoryProvider.overrideWithValue(timeEntryRepository),
-        ],
-      );
-
-      addTearDown(() async {
-        container.dispose();
-        await database.close();
-      });
-
-      final controller = container.read(timerControllerProvider.notifier);
-
-      // First segment.
-      controller.start(taskId: 1);
-
+      await controller.start(taskId: taskId);
       await Future<void>.delayed(const Duration(seconds: 1));
 
-      controller.pause(1);
+      controller.pause(taskId);
 
-      final pausedSession = container
+      final pausedSession = env.container
           .read(timerControllerProvider)
-          .sessionForTask(1);
+          .sessionForTask(taskId);
 
       expect(pausedSession, isNotNull);
       expect(pausedSession!.status, TimerStatus.paused);
@@ -329,140 +347,124 @@ void main() {
       expect(pausedSession.currentElapsedSeconds, 0);
 
       final accumulatedAfterPause = pausedSession.accumulatedSeconds;
+      final sessionId = pausedSession.sessionSyncId;
 
-      // Second segment.
-      controller.resume(1);
-
+      await controller.resume(taskId);
       await Future<void>.delayed(const Duration(seconds: 1));
 
-      await controller.stop(1);
+      final resumedSession = env.container
+          .read(timerControllerProvider)
+          .sessionForTask(taskId);
 
-      final entries = await timeEntryRepository.getEntriesForUser('test-user');
+      expect(resumedSession, isNotNull);
+      expect(resumedSession!.sessionSyncId, sessionId);
 
-      expect(entries, hasLength(1));
+      await controller.stop(taskId);
 
-      final duration = entries.first.durationSeconds!;
-
-      expect(duration, greaterThanOrEqualTo(accumulatedAfterPause + 1));
-    });
-    test('stop paused timer creates entry using accumulated time', () async {
-      final database = AppDatabase.forTesting(NativeDatabase.memory());
-
-      final activeTimerRepository = ActiveTimerRepository(database);
-      final timeEntryRepository = TimeEntryRepository(database);
-
-      final container = ProviderContainer(
-        overrides: [
-          currentUserIdProvider.overrideWithValue('test-user'),
-          activeTimerRepositoryProvider.overrideWithValue(
-            activeTimerRepository,
-          ),
-          timeEntryRepositoryProvider.overrideWithValue(timeEntryRepository),
-        ],
+      final entries = await env.timeEntryRepository.getEntriesForUser(
+        'test-user',
       );
 
-      addTearDown(() async {
-        container.dispose();
-        await database.close();
-      });
+      expect(entries, hasLength(1));
+      expect(entries.first.syncId, sessionId);
+      expect(
+        entries.first.durationSeconds!,
+        greaterThanOrEqualTo(accumulatedAfterPause + 1),
+      );
+    });
 
-      final controller = container.read(timerControllerProvider.notifier);
+    test('stop paused timer creates entry using accumulated time', () async {
+      final env = await createTimerTestEnvironment();
+      addTearDown(env.dispose);
 
-      controller.start(taskId: 1);
+      final taskId = await env.createTask();
+      final controller = env.container.read(timerControllerProvider.notifier);
 
+      await controller.start(taskId: taskId);
       await Future<void>.delayed(const Duration(seconds: 1));
 
-      controller.pause(1);
+      controller.pause(taskId);
 
-      final pausedSession = container
+      final pausedSession = env.container
           .read(timerControllerProvider)
-          .sessionForTask(1);
+          .sessionForTask(taskId);
 
       expect(pausedSession, isNotNull);
       expect(pausedSession!.status, TimerStatus.paused);
       expect(pausedSession.accumulatedSeconds, greaterThanOrEqualTo(1));
 
       final accumulatedSeconds = pausedSession.accumulatedSeconds;
+      final sessionId = pausedSession.sessionSyncId;
 
-      await controller.stop(1);
+      await controller.stop(taskId);
 
-      final entries = await timeEntryRepository.getEntriesForUser('test-user');
+      final entries = await env.timeEntryRepository.getEntriesForUser(
+        'test-user',
+      );
 
       expect(entries, hasLength(1));
-      expect(entries.first.taskId, 1);
+      expect(entries.first.taskId, taskId);
+      expect(entries.first.syncId, sessionId);
       expect(entries.first.durationSeconds, accumulatedSeconds);
 
-      final activeTimers = await activeTimerRepository.getForUser('test-user');
-
+      final activeTimers = await env.activeTimerRepository.getForUser(
+        'test-user',
+      );
       expect(activeTimers, isEmpty);
 
-      expect(container.read(timerControllerProvider).sessionForTask(1), isNull);
+      expect(
+        env.container.read(timerControllerProvider).sessionForTask(taskId),
+        isNull,
+      );
     });
+
     test(
       'reset paused timer removes persisted timer without creating entry',
       () async {
-        final database = AppDatabase.forTesting(NativeDatabase.memory());
+        final env = await createTimerTestEnvironment();
+        addTearDown(env.dispose);
 
-        final activeTimerRepository = ActiveTimerRepository(database);
-        final timeEntryRepository = TimeEntryRepository(database);
+        final taskId = await env.createTask();
+        final controller = env.container.read(timerControllerProvider.notifier);
 
-        final container = ProviderContainer(
-          overrides: [
-            currentUserIdProvider.overrideWithValue('test-user'),
-            activeTimerRepositoryProvider.overrideWithValue(
-              activeTimerRepository,
-            ),
-            timeEntryRepositoryProvider.overrideWithValue(timeEntryRepository),
-          ],
-        );
-
-        addTearDown(() async {
-          container.dispose();
-          await database.close();
-        });
-
-        final controller = container.read(timerControllerProvider.notifier);
-
-        controller.start(taskId: 1);
-
+        await controller.start(taskId: taskId);
         await Future<void>.delayed(const Duration(seconds: 1));
 
-        controller.pause(1);
+        controller.pause(taskId);
 
-        final pausedSession = container
+        final pausedSession = env.container
             .read(timerControllerProvider)
-            .sessionForTask(1);
+            .sessionForTask(taskId);
 
         expect(pausedSession, isNotNull);
         expect(pausedSession!.status, TimerStatus.paused);
 
-        // Give the persistence operation time to complete.
-        await Future<void>.delayed(Duration.zero);
-
-        final persistedBeforeReset = await activeTimerRepository.getForTask(
+        final persistedBeforeReset = await env.activeTimerRepository.getForTask(
           userId: 'test-user',
-          taskId: 1,
+          taskId: taskId,
         );
 
         expect(persistedBeforeReset, isNotNull);
+        expect(
+          persistedBeforeReset!.sessionSyncId,
+          pausedSession.sessionSyncId,
+        );
 
-        controller.reset(1);
+        controller.reset(taskId);
 
-        // Give the asynchronous deletion operation time to complete.
         await Future<void>.delayed(Duration.zero);
 
-        final state = container.read(timerControllerProvider);
+        final state = env.container.read(timerControllerProvider);
+        expect(state.sessionForTask(taskId), isNull);
 
-        expect(state.sessionForTask(1), isNull);
-
-        final persistedAfterReset = await activeTimerRepository.getForTask(
+        final persistedAfterReset = await env.activeTimerRepository.getForTask(
           userId: 'test-user',
-          taskId: 1,
+          taskId: taskId,
         );
 
         expect(persistedAfterReset, isNull);
 
-        final entries = await timeEntryRepository.getEntriesForUser(
+        final entries = await env.timeEntryRepository.getEntriesForUser(
           'test-user',
         );
 

@@ -575,4 +575,109 @@ void main() {
       expect(tasks.first.syncId, 'task-1');
     });
   });
+
+  test('does not overwrite a remote deletion with a pending update', () async {
+    final taskId = await repository.createTask(
+      name: 'Original Task',
+      syncId: 'task-stale-update',
+      userId: 'user-1',
+    );
+
+    await syncService.syncTasks('user-1');
+
+    await repository.updateTask(id: taskId, name: 'Stale Local Update');
+
+    final deletionTime = DateTime(2026, 12, 20, 14);
+
+    await firestore
+        .collection('users')
+        .doc('user-1')
+        .collection('tasks')
+        .doc('task-stale-update')
+        .update({
+          'deletedAt': Timestamp.fromDate(deletionTime),
+          'updatedAt': Timestamp.fromDate(deletionTime),
+        });
+
+    await syncService.syncTasks('user-1');
+
+    final remote = await firestore
+        .collection('users')
+        .doc('user-1')
+        .collection('tasks')
+        .doc('task-stale-update')
+        .get();
+
+    final local = await repository.getTaskById(taskId);
+
+    expect(remote.data()?['deletedAt'], isA<Timestamp>());
+    expect((remote.data()?['deletedAt'] as Timestamp).toDate(), deletionTime);
+
+    expect(local, isNotNull);
+    expect(local!.deletedAt, deletionTime);
+    expect(local.syncStatus, SyncStatus.synced.name);
+  });
+
+  test(
+    'preserves remote tombstone when local task is pending deletion',
+    () async {
+      final taskId = await repository.createTask(
+        name: 'Task to Delete',
+        syncId: 'task-competing-delete',
+        userId: 'user-1',
+      );
+
+      await syncService.syncTasks('user-1');
+
+      final remoteDeletionTime = DateTime(2026, 12, 20, 15);
+
+      await firestore
+          .collection('users')
+          .doc('user-1')
+          .collection('tasks')
+          .doc('task-competing-delete')
+          .update({
+            'deletedAt': Timestamp.fromDate(remoteDeletionTime),
+            'updatedAt': Timestamp.fromDate(remoteDeletionTime),
+          });
+
+      await repository.deleteTask(taskId);
+
+      await syncService.syncTasks('user-1');
+
+      final remote = await firestore
+          .collection('users')
+          .doc('user-1')
+          .collection('tasks')
+          .doc('task-competing-delete')
+          .get();
+
+      final local = await repository.getTaskById(taskId);
+
+      expect(
+        (remote.data()?['deletedAt'] as Timestamp).toDate(),
+        remoteDeletionTime,
+      );
+
+      expect(local, isNotNull);
+      expect(local!.deletedAt, remoteDeletionTime);
+      expect(local.syncStatus, SyncStatus.synced.name);
+    },
+  );
+
+  test('keeps soft-deleted task available through getTaskById', () async {
+    final taskId = await repository.createTask(
+      name: 'Historical Task',
+      syncId: 'task-historical',
+      userId: 'user-1',
+    );
+
+    await repository.deleteTask(taskId);
+
+    final task = await repository.getTaskById(taskId);
+
+    expect(task, isNotNull);
+    expect(task!.id, taskId);
+    expect(task.deletedAt, isNotNull);
+  });
 }

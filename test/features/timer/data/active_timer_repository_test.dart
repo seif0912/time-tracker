@@ -5,7 +5,6 @@ import 'package:time_tracker/features/timer/data/active_timer_repository.dart';
 import 'package:time_tracker/features/timer/domain/timer_state.dart';
 
 void main() {
-  // WidgetsFlutterBinding.ensureInitialized();
   late AppDatabase database;
   late ActiveTimerRepository repository;
 
@@ -24,10 +23,11 @@ void main() {
     expect(timers, isEmpty);
   });
 
-  test('saves and retrieves a running timer', () async {
+  test('saves and retrieves a running timer with its session ID', () async {
     final startedAt = DateTime.now().subtract(const Duration(minutes: 5));
 
     final session = TimerSessionState(
+      sessionSyncId: 'session-001',
       status: TimerStatus.running,
       startedAt: startedAt,
       currentSegmentStartedAt: startedAt,
@@ -41,6 +41,7 @@ void main() {
     expect(timers, hasLength(1));
     expect(timers.first.userId, 'user-1');
     expect(timers.first.taskId, 1);
+    expect(timers.first.sessionSyncId, 'session-001');
     expect(timers.first.status, TimerStatus.running.name);
     expect(
       timers.first.startedAt,
@@ -55,10 +56,11 @@ void main() {
     );
   });
 
-  test('updates an existing timer for the same task', () async {
+  test('updates an existing timer without changing its session ID', () async {
     final startedAt = DateTime.now();
 
     final firstSession = TimerSessionState(
+      sessionSyncId: 'session-002',
       status: TimerStatus.running,
       startedAt: startedAt,
       currentSegmentStartedAt: startedAt,
@@ -81,12 +83,14 @@ void main() {
     expect(timers.first.status, TimerStatus.paused.name);
     expect(timers.first.accumulatedSeconds, 120);
     expect(timers.first.currentSegmentStartedAt, isNull);
+    expect(timers.first.sessionSyncId, 'session-002');
   });
 
   test('supports multiple paused timers for the same user', () async {
     final now = DateTime.now();
 
     final firstSession = TimerSessionState(
+      sessionSyncId: 'session-003',
       status: TimerStatus.paused,
       startedAt: now,
       taskId: 1,
@@ -94,6 +98,7 @@ void main() {
     );
 
     final secondSession = TimerSessionState(
+      sessionSyncId: 'session-004',
       status: TimerStatus.paused,
       startedAt: now,
       taskId: 2,
@@ -101,12 +106,15 @@ void main() {
     );
 
     await repository.save(userId: 'user-1', session: firstSession);
-
     await repository.save(userId: 'user-1', session: secondSession);
 
     final timers = await repository.getForUser('user-1');
 
     expect(timers, hasLength(2));
+    expect(
+      timers.map((timer) => timer.sessionSyncId),
+      containsAll(['session-003', 'session-004']),
+    );
   });
 
   test('deletes a timer for a specific task', () async {
@@ -115,6 +123,7 @@ void main() {
     await repository.save(
       userId: 'user-1',
       session: TimerSessionState(
+        sessionSyncId: 'session-005',
         status: TimerStatus.paused,
         startedAt: now,
         taskId: 1,
@@ -124,6 +133,7 @@ void main() {
     await repository.save(
       userId: 'user-1',
       session: TimerSessionState(
+        sessionSyncId: 'session-006',
         status: TimerStatus.paused,
         startedAt: now,
         taskId: 2,
@@ -136,6 +146,7 @@ void main() {
 
     expect(timers, hasLength(1));
     expect(timers.first.taskId, 2);
+    expect(timers.first.sessionSyncId, 'session-006');
   });
 
   test('converts a running database timer into a session', () {
@@ -145,6 +156,7 @@ void main() {
       id: 1,
       userId: 'user-1',
       taskId: 1,
+      sessionSyncId: 'session-007',
       status: TimerStatus.running.name,
       startedAt: startedAt,
       currentSegmentStartedAt: startedAt,
@@ -154,6 +166,7 @@ void main() {
 
     final session = repository.toSession(timer);
 
+    expect(session.sessionSyncId, 'session-007');
     expect(session.status, TimerStatus.running);
     expect(session.taskId, 1);
     expect(session.accumulatedSeconds, 30);
@@ -165,6 +178,7 @@ void main() {
       id: 1,
       userId: 'user-1',
       taskId: 1,
+      sessionSyncId: 'session-008',
       status: TimerStatus.paused.name,
       startedAt: DateTime.now(),
       currentSegmentStartedAt: null,
@@ -174,6 +188,7 @@ void main() {
 
     final session = repository.toSession(timer);
 
+    expect(session.sessionSyncId, 'session-008');
     expect(session.status, TimerStatus.paused);
     expect(session.currentElapsedSeconds, 0);
     expect(session.accumulatedSeconds, 100);

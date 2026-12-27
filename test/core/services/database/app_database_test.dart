@@ -14,17 +14,21 @@ void main() {
     await database.close();
   });
 
-  test('creates the current schema successfully', () async {
-    expect(database.schemaVersion, 8);
+  group('AppDatabase', () {
+    test('creates the current v11 schema successfully', () async {
+      expect(database.schemaVersion, 11);
 
-    final tasks = await database.select(database.tasks).get();
-    final timeEntries = await database.select(database.timeEntries).get();
-    final profiles = await database.select(database.userProfiles).get();
-    final activeTimers = await database.select(database.activeTimers).get();
+      final tasks = await database.select(database.tasks).get();
+      final timeEntries = await database.select(database.timeEntries).get();
+      final profiles = await database.select(database.userProfiles).get();
+      final activeTimers = await database.select(database.activeTimers).get();
+      final segments = await database.select(database.timeEntrySegments).get();
 
-    expect(tasks, isEmpty);
-    expect(timeEntries, isEmpty);
-    expect(profiles, isEmpty);
-    expect(activeTimers, isEmpty);
+      expect(tasks, isEmpty);
+      expect(timeEntries, isEmpty);
+      expect(profiles, isEmpty);
+      expect(activeTimers, isEmpty);
+      expect(segments, isEmpty);
+    });
   });
 }

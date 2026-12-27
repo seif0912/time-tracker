@@ -8,6 +8,12 @@ class TaskRepository {
 
   TaskRepository(this.database);
 
+  void _ensureTaskWasUpdated(int updatedRows) {
+    if (updatedRows == 0) {
+      throw StateError('Task not found or has been deleted.');
+    }
+  }
+
   Future<List<Task>> getTasks(String userId) {
     return (database.select(database.tasks)
           ..where(
@@ -57,15 +63,18 @@ class TaskRepository {
   Future<void> archiveTask(int id) async {
     final now = DateTime.now();
 
-    await (database.update(
-      database.tasks,
-    )..where((task) => task.id.equals(id))).write(
-      TasksCompanion(
-        archived: const Value(true),
-        updatedAt: Value(now),
-        syncStatus: Value(SyncStatus.pendingUpdate.name),
-      ),
-    );
+    final updatedRows =
+        await (database.update(
+          database.tasks,
+        )..where((task) => task.id.equals(id) & task.deletedAt.isNull())).write(
+          TasksCompanion(
+            archived: const Value(true),
+            updatedAt: Value(now),
+            syncStatus: Value(SyncStatus.pendingUpdate.name),
+          ),
+        );
+
+    _ensureTaskWasUpdated(updatedRows);
   }
 
   /// Returns tasks that have local changes which have not
@@ -169,16 +178,21 @@ class TaskRepository {
     );
   }
 
-  Future<void> deleteTask(int id) {
-    return (database.update(
-      database.tasks,
-    )..where((task) => task.id.equals(id))).write(
-      TasksCompanion(
-        deletedAt: Value(DateTime.now()),
-        updatedAt: Value(DateTime.now()),
-        syncStatus: Value(SyncStatus.pendingDelete.name),
-      ),
-    );
+  Future<void> deleteTask(int id) async {
+    final now = DateTime.now();
+
+    final updatedRows =
+        await (database.update(
+          database.tasks,
+        )..where((task) => task.id.equals(id) & task.deletedAt.isNull())).write(
+          TasksCompanion(
+            deletedAt: Value(now),
+            updatedAt: Value(now),
+            syncStatus: Value(SyncStatus.pendingDelete.name),
+          ),
+        );
+
+    _ensureTaskWasUpdated(updatedRows);
   }
 
   Future<void> updateTask({
@@ -188,22 +202,27 @@ class TaskRepository {
     String? category,
     String? color,
     int? estimatedDurationSeconds,
-  }) {
-    return (database.update(
-      database.tasks,
-    )..where((task) => task.id.equals(id))).write(
-      TasksCompanion(
-        name: Value(name),
-        description: Value(description),
-        updatedAt: Value(DateTime.now()),
-        syncStatus: Value(SyncStatus.pendingUpdate.name),
-        category: category == null ? const Value.absent() : Value(category),
-        color: color == null ? const Value.absent() : Value(color),
-        estimatedDurationSeconds: estimatedDurationSeconds == null
-            ? const Value.absent()
-            : Value(estimatedDurationSeconds),
-      ),
-    );
+  }) async {
+    final now = DateTime.now();
+
+    final updatedRows =
+        await (database.update(
+          database.tasks,
+        )..where((task) => task.id.equals(id) & task.deletedAt.isNull())).write(
+          TasksCompanion(
+            name: Value(name),
+            description: Value(description),
+            updatedAt: Value(now),
+            syncStatus: Value(SyncStatus.pendingUpdate.name),
+            category: category == null ? const Value.absent() : Value(category),
+            color: color == null ? const Value.absent() : Value(color),
+            estimatedDurationSeconds: estimatedDurationSeconds == null
+                ? const Value.absent()
+                : Value(estimatedDurationSeconds),
+          ),
+        );
+
+    _ensureTaskWasUpdated(updatedRows);
   }
 
   Future<List<Task>> getArchivedTasks(String userId) {
@@ -226,33 +245,39 @@ class TaskRepository {
   Future<void> restoreTask(int id) async {
     final now = DateTime.now();
 
-    await (database.update(
-      database.tasks,
-    )..where((task) => task.id.equals(id))).write(
-      TasksCompanion(
-        archived: const Value(false),
-        updatedAt: Value(now),
-        syncStatus: Value(SyncStatus.pendingUpdate.name),
-      ),
-    );
+    final updatedRows =
+        await (database.update(
+          database.tasks,
+        )..where((task) => task.id.equals(id) & task.deletedAt.isNull())).write(
+          TasksCompanion(
+            archived: const Value(false),
+            updatedAt: Value(now),
+            syncStatus: Value(SyncStatus.pendingUpdate.name),
+          ),
+        );
+
+    _ensureTaskWasUpdated(updatedRows);
   }
 
   Future<void> toggleFavorite(int id) async {
     final task = await getTaskById(id);
 
-    if (task == null) {
-      throw StateError('Task not found.');
+    if (task == null || task.deletedAt != null) {
+      throw StateError('Task not found or has been deleted.');
     }
 
-    await (database.update(
-      database.tasks,
-    )..where((task) => task.id.equals(id))).write(
-      TasksCompanion(
-        favorite: Value(!task.favorite),
-        updatedAt: Value(DateTime.now()),
-        syncStatus: Value(SyncStatus.pendingUpdate.name),
-      ),
-    );
+    final updatedRows =
+        await (database.update(
+          database.tasks,
+        )..where((task) => task.id.equals(id) & task.deletedAt.isNull())).write(
+          TasksCompanion(
+            favorite: Value(!task.favorite),
+            updatedAt: Value(DateTime.now()),
+            syncStatus: Value(SyncStatus.pendingUpdate.name),
+          ),
+        );
+
+    _ensureTaskWasUpdated(updatedRows);
   }
 
   Future<List<Task>> getAllTasksForUser(String userId) {
@@ -264,14 +289,17 @@ class TaskRepository {
   Future<void> setTaskCompleted(int id, bool completed) async {
     final now = DateTime.now();
 
-    await (database.update(
-      database.tasks,
-    )..where((task) => task.id.equals(id))).write(
-      TasksCompanion(
-        completed: Value(completed),
-        updatedAt: Value(now),
-        syncStatus: Value(SyncStatus.pendingUpdate.name),
-      ),
-    );
+    final updatedRows =
+        await (database.update(
+          database.tasks,
+        )..where((task) => task.id.equals(id) & task.deletedAt.isNull())).write(
+          TasksCompanion(
+            completed: Value(completed),
+            updatedAt: Value(now),
+            syncStatus: Value(SyncStatus.pendingUpdate.name),
+          ),
+        );
+
+    _ensureTaskWasUpdated(updatedRows);
   }
 }

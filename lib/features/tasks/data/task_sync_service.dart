@@ -12,14 +12,12 @@ class TaskSyncService {
   final FirebaseFirestore _firestore;
 
   Future<void> syncTasks(String userId) async {
-    // Push local changes first.
     final pendingTasks = await _taskRepository.getPendingSyncTasks(userId);
 
     for (final task in pendingTasks) {
       await _syncTask(task);
     }
 
-    // Pull remote changes afterwards.
     await _pullRemoteTasks(userId);
   }
 
@@ -50,32 +48,62 @@ class TaskSyncService {
     switch (task.syncStatus) {
       case 'pendingCreate':
       case 'pendingUpdate':
-        await document.set(data);
-        await _taskRepository.markTaskAsSynced(task.id);
+        final remoteData = await _firestore
+            .runTransaction<Map<String, dynamic>?>((transaction) async {
+              final snapshot = await transaction.get(document);
+
+              if (snapshot.exists) {
+                final existingData = snapshot.data();
+
+                if (existingData != null &&
+                    existingData['deletedAt'] is Timestamp) {
+                  return existingData;
+                }
+              }
+
+              transaction.set(document, data);
+              return null;
+            });
+
+        if (remoteData != null) {
+          await _applyRemoteDeletion(task, remoteData);
+        } else {
+          await _taskRepository.markTaskAsSynced(task.id);
+        }
+
+        break;
 
       case 'pendingDelete':
-        final deletedAt = task.deletedAt;
+        final localDeletedAt = task.deletedAt;
 
-        if (deletedAt == null) {
+        if (localDeletedAt == null) {
           throw StateError('Deleted task ${task.syncId} is missing deletedAt.');
         }
 
-        await document.set({
-          'syncId': task.syncId,
-          'userId': task.userId,
-          'name': task.name,
-          'description': task.description,
-          'createdAt': Timestamp.fromDate(task.createdAt),
-          'updatedAt': Timestamp.fromDate(task.updatedAt),
-          'archived': task.archived,
-          'favorite': task.favorite,
-          'deletedAt': Timestamp.fromDate(deletedAt),
-          'category': task.category,
-          'color': task.color,
-          'estimatedDurationSeconds': task.estimatedDurationSeconds,
-        });
+        final remoteData = await _firestore
+            .runTransaction<Map<String, dynamic>?>((transaction) async {
+              final snapshot = await transaction.get(document);
 
-        await _taskRepository.markTaskAsSynced(task.id);
+              if (snapshot.exists) {
+                final existingData = snapshot.data();
+
+                if (existingData != null &&
+                    existingData['deletedAt'] is Timestamp) {
+                  return existingData;
+                }
+              }
+
+              transaction.set(document, data);
+              return null;
+            });
+
+        if (remoteData != null) {
+          await _applyRemoteDeletion(task, remoteData);
+        } else {
+          await _taskRepository.markTaskAsSynced(task.id);
+        }
+
+        break;
 
       case 'synced':
         break;
@@ -83,6 +111,30 @@ class TaskSyncService {
       default:
         throw StateError('Unknown task sync status: ${task.syncStatus}');
     }
+  }
+
+  Future<void> _applyRemoteDeletion(
+    Task task,
+    Map<String, dynamic> remoteData,
+  ) async {
+    final deletedAt = (remoteData['deletedAt'] as Timestamp).toDate();
+
+    final updatedAt =
+        (remoteData['updatedAt'] as Timestamp?)?.toDate() ?? deletedAt;
+
+    await _taskRepository.updateFromRemote(
+      id: task.id,
+      name: task.name,
+      description: task.description,
+      createdAt: task.createdAt,
+      updatedAt: updatedAt,
+      archived: task.archived,
+      favorite: task.favorite,
+      deletedAt: deletedAt,
+      category: task.category,
+      color: task.color,
+      estimatedDurationSeconds: task.estimatedDurationSeconds,
+    );
   }
 
   Future<void> _pullRemoteTasks(String userId) async {
@@ -101,16 +153,15 @@ class TaskSyncService {
       final description = data['description'] as String?;
 
       final createdAt = (data['createdAt'] as Timestamp?)?.toDate();
-
       final updatedAt = (data['updatedAt'] as Timestamp?)?.toDate();
 
       final archived = data['archived'] as bool? ?? false;
-
       final favorite = data['favorite'] as bool? ?? false;
-
       final deletedAt = (data['deletedAt'] as Timestamp?)?.toDate();
+
       final category = data['category'] as String? ?? 'work';
       final color = data['color'] as String? ?? '#7143AC';
+
       final estimatedDurationSeconds = data['estimatedDurationSeconds'] as int?;
 
       if (syncId == null ||
@@ -121,7 +172,6 @@ class TaskSyncService {
         continue;
       }
 
-      // Defense in depth.
       if (remoteUserId != userId) {
         continue;
       }
@@ -131,7 +181,6 @@ class TaskSyncService {
         userId: userId,
       );
 
-      // Task exists remotely but not locally.
       if (localTask == null) {
         await _taskRepository.insertRemoteTask(
           syncId: syncId,
@@ -151,13 +200,34 @@ class TaskSyncService {
         continue;
       }
 
-      // Never overwrite a local change that hasn't
-      // successfully synchronized yet.
-      if (!updatedAt.isAfter(localTask.updatedAt)) {
+      // A remote deletion must be applied even if its timestamp
+      // is not newer than the local task timestamp.
+      if (deletedAt != null) {
+        if (localTask.deletedAt != deletedAt &&
+            localTask.syncStatus == SyncStatus.synced.name) {
+          await _taskRepository.updateFromRemote(
+            id: localTask.id,
+            name: name,
+            description: description,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            archived: archived,
+            favorite: favorite,
+            deletedAt: deletedAt,
+            category: category,
+            color: color,
+            estimatedDurationSeconds: estimatedDurationSeconds,
+          );
+        }
+
         continue;
       }
 
       if (localTask.syncStatus != SyncStatus.synced.name) {
+        continue;
+      }
+
+      if (!updatedAt.isAfter(localTask.updatedAt)) {
         continue;
       }
 

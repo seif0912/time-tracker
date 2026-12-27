@@ -14,6 +14,12 @@ import '../../tasks/presentation/task_time_entries_provider.dart';
 import '../presentation/task_by_id_provider.dart';
 import '../presentation/archived_tasks_provider.dart';
 
+import '../../authentication/data/current_user_id_provider.dart';
+import '../../timer/data/time_entry_providers.dart';
+// import '../../timer/domain/time_entry_with_segments.dart';
+import 'widgets/session_details_bottom_sheet.dart';
+import 'widgets/manual_session_bottom_sheet.dart';
+
 class TaskDetailsScreen extends ConsumerWidget {
   const TaskDetailsScreen({super.key, required this.taskId});
 
@@ -292,14 +298,14 @@ class _TaskOptionsButton extends ConsumerWidget {
   }
 }
 
-class _TaskDetailsContent extends StatelessWidget {
+class _TaskDetailsContent extends ConsumerWidget {
   const _TaskDetailsContent({required this.task, required this.entries});
 
   final Task task;
   final List<TimeEntry> entries;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
     final todayStart = DateTime(now.year, now.month, now.day);
 
@@ -404,9 +410,34 @@ class _TaskDetailsContent extends StatelessWidget {
                 ),
         ),
         const SizedBox(height: 28),
-        _SectionHeading(
-          title: 'RECENT SESSIONS',
-          trailing: '${entries.length} TOTAL',
+        Row(
+          children: [
+            Expanded(
+              child: _SectionHeading(
+                title: 'RECENT SESSIONS',
+                trailing: '${entries.length} TOTAL',
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton.icon(
+              onPressed: () {
+                ManualSessionBottomSheet.show(context, taskId: task.id);
+              },
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('Add Session'),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.primary,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                textStyle: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 12),
         if (entries.isEmpty)
@@ -821,68 +852,95 @@ class _ActivityRow extends StatelessWidget {
   }
 }
 
-class _SessionRow extends StatelessWidget {
+class _SessionRow extends ConsumerWidget {
   const _SessionRow({required this.entry});
 
   final TimeEntry entry;
 
+  Future<void> _openDetails(BuildContext context, WidgetRef ref) async {
+    final userId = ref.read(currentUserIdProvider);
+    if (userId == null) return;
+
+    final result = await ref
+        .read(timeEntryRepositoryProvider)
+        .getTimeEntryWithSegments(entryId: entry.id, userId: userId);
+
+    if (!context.mounted || result == null) return;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => SessionDetailsBottomSheet(session: result),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final foreground = isDark ? AppColors.darkText : AppColors.lightText;
     final muted = isDark ? AppColors.darkMutedText : AppColors.lightMutedText;
 
-    final duration = entry.durationSeconds ?? 0;
     final start = entry.startedAt;
     final end = entry.endedAt;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(11),
-            ),
-            child: const Icon(
-              Icons.play_arrow_rounded,
-              color: AppColors.primary,
-              size: 19,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _formatSessionDate(start),
-                  style: TextStyle(
-                    color: foreground,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => _openDetails(context, ref),
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(11),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  '${_formatClock(start)} – ${end == null ? 'In progress' : _formatClock(end)}',
-                  style: TextStyle(color: muted, fontSize: 11),
+                child: const Icon(
+                  Icons.play_arrow_rounded,
+                  color: AppColors.primary,
+                  size: 19,
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _formatSessionDate(start),
+                      style: TextStyle(
+                        color: foreground,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${_formatClock(start)} – ${end == null ? 'In progress' : _formatClock(end)}',
+                      style: TextStyle(color: muted, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                _formatDuration(entry.durationSeconds ?? 0),
+                style: TextStyle(
+                  color: foreground,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(Icons.chevron_right_rounded, color: muted, size: 20),
+            ],
           ),
-          Text(
-            _formatDuration(duration),
-            style: TextStyle(
-              color: foreground,
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

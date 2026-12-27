@@ -6,7 +6,7 @@ import '../core/widgets/app_card.dart';
 import '../core/widgets/surfaces/app_glass_card.dart';
 import '../core/widgets/surfaces/app_glass_surface.dart';
 import '../core/widgets/surfaces/app_outlined_card.dart';
-import '../features/home/presentation/widgets/home_quick_actions.dart';
+// import '../features/home/presentation/widgets/home_quick_actions.dart';
 import '../features/home/presentation/widgets/home_recent_entries.dart';
 import '../features/home/presentation/widgets/home_timer_widget.dart';
 import '../features/home/presentation/widgets/home_today_overview.dart';
@@ -193,13 +193,12 @@ class _BackgroundTestingScreenState extends State<BackgroundTestingScreen> {
 
               const SizedBox(height: 24),
 
-              HomeQuickActions(
-                onAddTask: () {},
-                onAddTime: () {},
-                onSwitchTask: () {},
-                onMore: () {},
-              ),
-
+              // HomeQuickActions(
+              //   onAddTask: () {},
+              //   onAddTime: () {},
+              //   onSwitchTask: () {},
+              //   onMore: () {},
+              // ),
               const SizedBox(height: 24),
 
               HomeRecentEntries(

@@ -12,6 +12,10 @@ class TimeEntries extends Table {
   /// Local Task ID.
   IntColumn get taskId => integer()();
 
+  /// Origin of the entry: tracked or manual.
+  /// Existing entries default to tracked.
+  TextColumn get source => text().withDefault(const Constant('tracked'))();
+
   DateTimeColumn get startedAt => dateTime()();
 
   DateTimeColumn get endedAt => dateTime().nullable()();

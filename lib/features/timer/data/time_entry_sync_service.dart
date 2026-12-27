@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/services/database/app_database.dart';
+// import '../../../core/sync/sync_status.dart';
 import '../../tasks/data/task_repository.dart';
 import 'time_entry_repository.dart';
 
@@ -30,46 +31,138 @@ class TimeEntrySyncService {
   }
 
   Future<void> _syncTimeEntry(TimeEntry entry) async {
-    final task = await _taskRepository.getTaskById(entry.taskId);
-
-    if (task == null) {
-      throw StateError(
-        'Cannot sync time entry ${entry.syncId}: '
-        'task ${entry.taskId} was not found.',
-      );
-    }
-
     final document = _firestore
         .collection('users')
         .doc(entry.userId)
         .collection('timeEntries')
         .doc(entry.syncId);
 
-    final data = <String, dynamic>{
-      'syncId': entry.syncId,
-      'userId': entry.userId,
-      'taskSyncId': task.syncId,
-      'startedAt': Timestamp.fromDate(entry.startedAt),
-      'endedAt': entry.endedAt == null
-          ? null
-          : Timestamp.fromDate(entry.endedAt!),
-      'durationSeconds': entry.durationSeconds,
-      'createdAt': Timestamp.fromDate(entry.createdAt),
-      'updatedAt': Timestamp.fromDate(entry.updatedAt),
-      'deletedAt': entry.deletedAt == null
-          ? null
-          : Timestamp.fromDate(entry.deletedAt!),
-    };
-
     switch (entry.syncStatus) {
       case 'pendingCreate':
       case 'pendingUpdate':
-        await document.set(data);
-        await _timeEntryRepository.markTimeEntryAsSynced(entry.id);
+        final task = await _taskRepository.getTaskById(entry.taskId);
+
+        if (task == null) {
+          throw StateError(
+            'Cannot sync time entry ${entry.syncId}: '
+            'task ${entry.taskId} was not found.',
+          );
+        }
+
+        final data = <String, dynamic>{
+          'syncId': entry.syncId,
+          'userId': entry.userId,
+          'taskSyncId': task.syncId,
+          'source': entry.source,
+          'startedAt': Timestamp.fromDate(entry.startedAt),
+          'endedAt': entry.endedAt == null
+              ? null
+              : Timestamp.fromDate(entry.endedAt!),
+          'durationSeconds': entry.durationSeconds,
+          'createdAt': Timestamp.fromDate(entry.createdAt),
+          'updatedAt': Timestamp.fromDate(entry.updatedAt),
+          'deletedAt': entry.deletedAt == null
+              ? null
+              : Timestamp.fromDate(entry.deletedAt!),
+        };
+
+        final remoteData = await _firestore
+            .runTransaction<Map<String, dynamic>?>((transaction) async {
+              final snapshot = await transaction.get(document);
+
+              if (snapshot.exists) {
+                final existingData = snapshot.data();
+
+                if (existingData != null &&
+                    existingData['deletedAt'] is Timestamp) {
+                  return existingData;
+                }
+              }
+
+              transaction.set(document, data);
+              return null;
+            });
+
+        if (remoteData != null) {
+          final remoteDeletedAt = (remoteData['deletedAt'] as Timestamp)
+              .toDate();
+
+          final remoteUpdatedAt =
+              (remoteData['updatedAt'] as Timestamp?)?.toDate() ??
+              remoteDeletedAt;
+
+          await _timeEntryRepository.updateFromRemote(
+            id: entry.id,
+            taskId: entry.taskId,
+            source: entry.source,
+            startedAt: entry.startedAt,
+            endedAt: entry.endedAt,
+            durationSeconds: entry.durationSeconds,
+            createdAt: entry.createdAt,
+            updatedAt: remoteUpdatedAt,
+            deletedAt: remoteDeletedAt,
+          );
+        } else {
+          await _timeEntryRepository.markTimeEntryAsSynced(entry.id);
+        }
+
+        break;
 
       case 'pendingDelete':
-        await document.delete();
-        await _timeEntryRepository.markTimeEntryAsSynced(entry.id);
+        final localDeletedAt = entry.deletedAt;
+
+        if (localDeletedAt == null) {
+          throw StateError(
+            'Pending deletion for time entry ${entry.id} has no deletedAt.',
+          );
+        }
+
+        final remoteData = await _firestore
+            .runTransaction<Map<String, dynamic>?>((transaction) async {
+              final snapshot = await transaction.get(document);
+
+              if (snapshot.exists) {
+                final existingData = snapshot.data();
+
+                if (existingData != null &&
+                    existingData['deletedAt'] is Timestamp) {
+                  return existingData;
+                }
+              }
+
+              transaction.set(document, {
+                'syncId': entry.syncId,
+                'userId': entry.userId,
+                'source': entry.source,
+                'updatedAt': Timestamp.fromDate(entry.updatedAt),
+                'deletedAt': Timestamp.fromDate(localDeletedAt),
+              }, SetOptions(merge: true));
+
+              return null;
+            });
+
+        if (remoteData != null) {
+          final remoteDeletedAt = (remoteData['deletedAt'] as Timestamp)
+              .toDate();
+
+          await _timeEntryRepository.updateFromRemote(
+            id: entry.id,
+            taskId: entry.taskId,
+            startedAt: entry.startedAt,
+            endedAt: entry.endedAt,
+            durationSeconds: entry.durationSeconds,
+            createdAt: entry.createdAt,
+            updatedAt: remoteData['updatedAt'] is Timestamp
+                ? (remoteData['updatedAt'] as Timestamp).toDate()
+                : remoteDeletedAt,
+            source: entry.source,
+            deletedAt: remoteDeletedAt,
+          );
+        } else {
+          await _timeEntryRepository.markTimeEntryAsSynced(entry.id);
+        }
+
+        break;
 
       case 'synced':
         break;
@@ -80,53 +173,20 @@ class TimeEntrySyncService {
   }
 
   Future<void> _pullRemoteTimeEntries(String userId) async {
-    final snapshot = await _firestore
+    final remoteEntries = await _firestore
         .collection('users')
         .doc(userId)
         .collection('timeEntries')
         .get();
 
-    for (final document in snapshot.docs) {
+    for (final document in remoteEntries.docs) {
       final data = document.data();
 
-      final syncId = data['syncId'] as String?;
-      final remoteUserId = data['userId'] as String?;
-      final taskSyncId = data['taskSyncId'] as String?;
+      final syncId = data['syncId'];
+      final remoteUserId = data['userId'];
 
-      final startedAt = (data['startedAt'] as Timestamp?)?.toDate();
-      final endedAt = (data['endedAt'] as Timestamp?)?.toDate();
-
-      final durationSeconds = data['durationSeconds'] as int?;
-
-      final createdAt = (data['createdAt'] as Timestamp?)?.toDate();
-      final updatedAt = (data['updatedAt'] as Timestamp?)?.toDate();
-
-      final deletedAt = (data['deletedAt'] as Timestamp?)?.toDate();
-
-      if (syncId == null ||
-          remoteUserId == null ||
-          taskSyncId == null ||
-          startedAt == null ||
-          createdAt == null ||
-          updatedAt == null) {
-        continue;
-      }
-
-      // Defense in depth.
-      if (remoteUserId != userId) {
-        continue;
-      }
-
-      // Resolve the stable remote task ID to the local Drift task ID.
-      final localTask = await _taskRepository.getTaskBySyncId(
-        syncId: taskSyncId,
-        userId: userId,
-      );
-
-      if (localTask == null) {
-        // The task has not arrived locally yet.
-        // Task sync runs before time-entry sync, so this should normally
-        // only happen when the remote data is inconsistent.
+      // The document must identify the expected session and owner.
+      if (syncId is! String || syncId.isEmpty || remoteUserId != userId) {
         continue;
       }
 
@@ -134,42 +194,123 @@ class TimeEntrySyncService {
         syncId,
       );
 
-      // Remote entry does not exist locally.
-      if (localEntry == null) {
-        await _timeEntryRepository.insertRemoteTimeEntry(
-          syncId: syncId,
-          userId: userId,
-          taskId: localTask.id,
-          startedAt: startedAt,
-          endedAt: endedAt,
-          durationSeconds: durationSeconds,
-          createdAt: createdAt,
-          updatedAt: updatedAt,
+      final deletedAtValue = data['deletedAt'];
+      final deletedAt = deletedAtValue is Timestamp
+          ? deletedAtValue.toDate()
+          : null;
+
+      final updatedAtValue = data['updatedAt'];
+      final remoteUpdatedAt = updatedAtValue is Timestamp
+          ? updatedAtValue.toDate()
+          : deletedAt;
+
+      // Handle tombstones before validating normal session fields.
+      //
+      // A deletion document may contain only syncId, userId,
+      // updatedAt, and deletedAt. It must still cancel the local entry.
+      if (deletedAt != null) {
+        if (localEntry == null) {
+          continue;
+        }
+
+        // Never overwrite a local change that has not synced yet.
+        if (localEntry.syncStatus != 'synced') {
+          continue;
+        }
+
+        // A tombstone is authoritative for a synced local entry.
+        await _timeEntryRepository.updateFromRemote(
+          id: localEntry.id,
+          taskId: localEntry.taskId,
+          startedAt: localEntry.startedAt,
+          endedAt: localEntry.endedAt,
+          durationSeconds: localEntry.durationSeconds,
+          source: data['source'] is String
+              ? data['source'] as String
+              : localEntry.source,
+          createdAt: localEntry.createdAt,
+          updatedAt: remoteUpdatedAt ?? deletedAt,
           deletedAt: deletedAt,
         );
 
         continue;
       }
 
-      // Never overwrite a local change that has not synchronized yet.
+      // Normal, non-deleted remote entry validation.
+      final taskSyncId = data['taskSyncId'];
+      final source = data['source'];
+      final startedAtValue = data['startedAt'];
+      final endedAtValue = data['endedAt'];
+      final durationSeconds = data['durationSeconds'];
+      final createdAtValue = data['createdAt'];
+
+      if (taskSyncId is! String ||
+          taskSyncId.isEmpty ||
+          source is! String ||
+          startedAtValue is! Timestamp ||
+          createdAtValue is! Timestamp ||
+          updatedAtValue is! Timestamp ||
+          durationSeconds is! int) {
+        continue;
+      }
+
+      final task = await _taskRepository.getTaskBySyncId(
+        syncId: taskSyncId,
+        userId: userId,
+      );
+
+      // Keep the remote entry until its task is available locally.
+      if (task == null) {
+        continue;
+      }
+
+      final startedAt = startedAtValue.toDate();
+      final endedAt = endedAtValue is Timestamp ? endedAtValue.toDate() : null;
+      final createdAt = createdAtValue.toDate();
+      final updatedAt = updatedAtValue.toDate();
+
+      if (localEntry == null) {
+        await _timeEntryRepository.insertRemoteTimeEntry(
+          syncId: syncId,
+          userId: userId,
+          taskId: task.id,
+          source: source,
+          startedAt: startedAt,
+          endedAt: endedAt,
+          durationSeconds: durationSeconds,
+          createdAt: createdAt,
+          updatedAt: updatedAt,
+        );
+
+        continue;
+      }
+
+      // Never resurrect a locally deleted session from a live remote record.
+      // Local deletion remains authoritative even if the remote version is newer.
+      if (localEntry.deletedAt != null) {
+        continue;
+      }
+
+      // Do not overwrite local changes waiting to be uploaded.
       if (localEntry.syncStatus != 'synced') {
         continue;
       }
 
-      // Remote version is not newer.
+      // Only apply a newer remote version.
       if (!updatedAt.isAfter(localEntry.updatedAt)) {
         continue;
       }
 
       await _timeEntryRepository.updateFromRemote(
         id: localEntry.id,
-        taskId: localTask.id,
+        taskId: task.id,
         startedAt: startedAt,
         endedAt: endedAt,
         durationSeconds: durationSeconds,
+        source: source,
         createdAt: createdAt,
         updatedAt: updatedAt,
-        deletedAt: deletedAt,
+        deletedAt: null,
       );
     }
   }
