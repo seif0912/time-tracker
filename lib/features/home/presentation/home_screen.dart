@@ -16,6 +16,11 @@ import 'widgets/home_recent_entries.dart';
 import 'widgets/home_today_overview.dart';
 import 'widgets/home_ai_insights.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../tasks/presentation/widgets/manual_session_bottom_sheet.dart';
+
+import '../../timer/presentation/time_summary_controller.dart';
+import 'widgets/switch_task_bottom_sheet.dart';
+import 'widgets/home_more_bottom_sheet.dart';
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
@@ -211,10 +216,119 @@ class HomeScreen extends ConsumerWidget {
 
                       // Quick actions
                       HomeQuickActions(
-                        onAddTask: () {},
-                        onAddTime: () {},
-                        onSwitchTask: () {},
-                        onMore: () {},
+                        onAddTask: () {
+                          context.push('/tasks/create');
+                        },
+                        onAddTime: () async {
+                          if (taskToDisplay == null) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Create a task before adding time.',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+
+                          final saved = await ManualSessionBottomSheet.show(
+                            context,
+                            taskId: taskToDisplay.id,
+                          );
+
+                          if (saved == true) {
+                            ref.invalidate(todayTimeStatsProvider);
+                            ref.invalidate(taskTimeSummariesProvider);
+                            ref.invalidate(recentlyTrackedTasksProvider);
+                            ref.invalidate(switchTaskRecentTasksProvider);
+                          }
+                        },
+                        onSwitchTask: () async {
+                          // Prevent opening while a running or paused session exists.
+                          if (ref
+                              .read(timerControllerProvider)
+                              .sessions
+                              .isNotEmpty) {
+                            return;
+                          }
+
+                          try {
+                            final recentTasks = await ref.read(
+                              switchTaskRecentTasksProvider.future,
+                            );
+
+                            final summaries = await ref.read(
+                              taskTimeSummariesProvider.future,
+                            );
+
+                            // Ensure the HomeScreen still exists after async operations.
+                            if (!context.mounted) return;
+
+                            final result = await SwitchTaskBottomSheet.show(
+                              context,
+                              currentTask: taskToDisplay,
+                              tasks: tasks,
+                              recentTasks: recentTasks,
+                              allTimeSummaries: summaries.$1,
+                              todaySummaries: summaries.$2,
+                              selectedTaskId: selectedTaskId,
+                              onViewAll: () {
+                                Navigator.pop(context);
+                                context.push('/tasks');
+                              },
+                            );
+
+                            if (!context.mounted) return;
+
+                            if (result != null) {
+                              ref
+                                  .read(selectedTaskIdProvider.notifier)
+                                  .select(result);
+                            }
+                          } catch (error) {
+                            if (!context.mounted) return;
+
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Could not load recent tasks. Please try again.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        onMore: () async {
+                          final taskId =
+                              selectedSession?.taskId ?? taskToDisplay?.id;
+
+                          if (taskId == null) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Create a task before using more actions.',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+
+                          await HomeMoreBottomSheet.show(
+                            context,
+                            taskId: taskId,
+                            hasSession: selectedSession != null,
+                            onDiscard: () async {
+                              // A discard action is only available when a session exists.
+                              final session = selectedSession;
+                              if (session == null) return;
+
+                              timerController.reset(session.taskId);
+
+                              ref.invalidate(recentlyTrackedTasksProvider);
+                              ref.invalidate(todayTimeStatsProvider);
+                            },
+                          );
+                        },
+                        canSwitchTask: timerState.sessions.isEmpty,
                       ),
 
                       const SizedBox(height: 16),

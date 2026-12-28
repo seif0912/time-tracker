@@ -22,3 +22,15 @@ final recentlyTrackedTasksProvider = FutureProvider<List<RecentlyTrackedTask>>((
       .watch(timeEntryRepositoryProvider)
       .getRecentlyTrackedTasks(userId: userId, limit: 3);
 });
+
+final switchTaskRecentTasksProvider = FutureProvider<List<RecentlyTrackedTask>>(
+  (ref) async {
+    final userId = ref.watch(currentUserIdProvider);
+
+    if (userId == null) return [];
+
+    return ref
+        .watch(timeEntryRepositoryProvider)
+        .getRecentlyTrackedTasks(userId: userId, limit: 4);
+  },
+);

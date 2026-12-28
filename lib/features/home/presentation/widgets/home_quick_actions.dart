@@ -10,12 +10,14 @@ class HomeQuickActions extends StatelessWidget {
     required this.onAddTime,
     required this.onSwitchTask,
     required this.onMore,
+    required this.canSwitchTask,
   });
 
   final VoidCallback onAddTask;
   final VoidCallback onAddTime;
   final VoidCallback onSwitchTask;
   final VoidCallback onMore;
+  final bool canSwitchTask;
 
   @override
   Widget build(BuildContext context) {
@@ -48,6 +50,7 @@ class HomeQuickActions extends StatelessWidget {
           iconColor: iconColor,
           labelColor: labelColor,
           onTap: onSwitchTask,
+          enabled: canSwitchTask,
         ),
         _QuickActionItem(
           label: 'More',
@@ -68,8 +71,10 @@ class _QuickActionItem extends StatelessWidget {
     required this.iconColor,
     required this.labelColor,
     required this.onTap,
+    this.enabled = true,
   });
 
+  final bool enabled;
   final String label;
   final IconData icon;
   final Color iconColor;
@@ -88,12 +93,20 @@ class _QuickActionItem extends StatelessWidget {
             child: Material(
               color: Colors.transparent,
               child: InkWell(
-                onTap: onTap,
+                onTap: enabled ? onTap : null,
                 borderRadius: BorderRadius.circular(18),
                 child: AppGlassSurface(
                   variant: AppSurfaceVariant.action,
                   padding: EdgeInsets.zero,
-                  child: Center(child: Icon(icon, size: 30, color: iconColor)),
+                  child: Center(
+                    child: Icon(
+                      icon,
+                      size: 30,
+                      color: enabled
+                          ? iconColor
+                          : Theme.of(context).disabledColor,
+                    ),
+                  ),
                 ),
               ),
             ),
