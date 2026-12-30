@@ -725,6 +725,7 @@ void main() {
       await repository.createTimeEntrySegment(
         userId: 'user-1',
         taskId: 1,
+        syncId: 'test-segment-1',
         sessionSyncId: sessionSyncId,
         startedAt: startedAt,
         endedAt: startedAt.add(const Duration(minutes: 10)),
@@ -734,6 +735,7 @@ void main() {
       await repository.createTimeEntrySegment(
         userId: 'user-1',
         taskId: 1,
+        syncId: 'test-segment-1',
         sessionSyncId: sessionSyncId,
         startedAt: startedAt.add(const Duration(minutes: 20)),
         endedAt: startedAt.add(const Duration(minutes: 35)),
@@ -800,6 +802,7 @@ void main() {
         userId: 'user-1',
         taskId: 1,
         sessionSyncId: 'session-other',
+        syncId: 'test-segment-1',
         startedAt: startedAt,
         endedAt: startedAt.add(const Duration(minutes: 5)),
         durationSeconds: 300,
@@ -809,6 +812,7 @@ void main() {
         userId: 'user-1',
         taskId: 1,
         sessionSyncId: 'session-current',
+        syncId: 'test-segment-2',
         startedAt: startedAt.add(const Duration(minutes: 10)),
         endedAt: startedAt.add(const Duration(minutes: 20)),
         durationSeconds: 600,
@@ -1101,6 +1105,80 @@ void main() {
 
       expect(firstResult, isTrue);
       expect(secondResult, isFalse);
+    });
+  });
+  group('deleteSegmentsForSession', () {
+    test('deletes all segments belonging to the discarded session', () async {
+      const userId = 'user-1';
+      const discardedSessionId = 'session-discarded';
+      const otherSessionId = 'session-other';
+
+      await repository.createTimeEntrySegment(
+        syncId: 'segment-1',
+        userId: userId,
+        taskId: 1,
+        sessionSyncId: discardedSessionId,
+        startedAt: DateTime(2026, 12, 30, 9),
+        endedAt: DateTime(2026, 12, 30, 9, 30),
+        durationSeconds: 1800,
+      );
+
+      await repository.createTimeEntrySegment(
+        syncId: 'segment-2',
+        userId: userId,
+        taskId: 1,
+        sessionSyncId: discardedSessionId,
+        startedAt: DateTime(2026, 12, 30, 10),
+        endedAt: DateTime(2026, 12, 30, 10, 15),
+        durationSeconds: 900,
+      );
+
+      await repository.createTimeEntrySegment(
+        syncId: 'segment-3',
+        userId: userId,
+        taskId: 1,
+        sessionSyncId: otherSessionId,
+        startedAt: DateTime(2026, 12, 30, 11),
+        endedAt: DateTime(2026, 12, 30, 11, 30),
+        durationSeconds: 1800,
+      );
+
+      await repository.deleteSegmentsForSession(
+        userId: userId,
+        sessionSyncId: discardedSessionId,
+      );
+
+      final remaining = await (database.select(
+        database.timeEntrySegments,
+      )).get();
+
+      expect(remaining, hasLength(1));
+      expect(remaining.single.syncId, 'segment-3');
+      expect(remaining.single.sessionSyncId, otherSessionId);
+    });
+
+    test('does not delete segments belonging to another user', () async {
+      await repository.createTimeEntrySegment(
+        syncId: 'segment-user-2',
+        userId: 'user-2',
+        taskId: 1,
+        sessionSyncId: 'same-session-id',
+        startedAt: DateTime(2026, 12, 30, 9),
+        endedAt: DateTime(2026, 12, 30, 9, 30),
+        durationSeconds: 1800,
+      );
+
+      await repository.deleteSegmentsForSession(
+        userId: 'user-1',
+        sessionSyncId: 'same-session-id',
+      );
+
+      final remaining = await (database.select(
+        database.timeEntrySegments,
+      )).get();
+
+      expect(remaining, hasLength(1));
+      expect(remaining.single.userId, 'user-2');
     });
   });
 }

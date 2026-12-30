@@ -15,8 +15,8 @@ void main() {
   });
 
   group('AppDatabase', () {
-    test('creates the current v11 schema successfully', () async {
-      expect(database.schemaVersion, 11);
+    test('creates the current v12 schema successfully', () async {
+      expect(database.schemaVersion, 12);
 
       final tasks = await database.select(database.tasks).get();
       final timeEntries = await database.select(database.timeEntries).get();

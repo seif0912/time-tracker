@@ -12,6 +12,7 @@ import '../../tasks/presentation/task_time_entries_provider.dart';
 import '../../timer/presentation/time_summary_controller.dart';
 
 import '../../tasks/data/task_providers.dart';
+import 'package:uuid/uuid.dart';
 
 final timerControllerProvider = NotifierProvider<TimerController, TimerState>(
   TimerController.new,
@@ -19,6 +20,20 @@ final timerControllerProvider = NotifierProvider<TimerController, TimerState>(
 
 class TimerController extends Notifier<TimerState> {
   Timer? _ticker;
+
+  // Ensures database writes happen in the order they were requested.
+  Future<void> _persistenceQueue = Future<void>.value();
+
+  Future<void> _enqueuePersistence(Future<void> Function() operation) {
+    final operationFuture = _persistenceQueue.then((_) => operation());
+
+    // Keep the queue usable if one operation fails.
+    _persistenceQueue = operationFuture.catchError(
+      (Object error, StackTrace stackTrace) {},
+    );
+
+    return operationFuture;
+  }
 
   @override
   TimerState build() {
@@ -58,16 +73,16 @@ class TimerController extends Notifier<TimerState> {
     }
   }
 
-  Future<void> _persistSession(TimerSessionState session) async {
+  Future<void> _persistSession(TimerSessionState session) {
     final userId = ref.read(currentUserIdProvider);
 
-    if (userId == null) {
-      return;
-    }
+    if (userId == null) return Future<void>.value();
 
-    await ref
-        .read(activeTimerRepositoryProvider)
-        .save(userId: userId, session: session);
+    final repository = ref.read(activeTimerRepositoryProvider);
+
+    return _enqueuePersistence(() async {
+      await repository.save(userId: userId, session: session);
+    });
   }
 
   Future<void> _saveSegment({
@@ -76,33 +91,46 @@ class TimerController extends Notifier<TimerState> {
     required DateTime startedAt,
     required DateTime endedAt,
     required int durationSeconds,
-  }) async {
+  }) {
     final userId = ref.read(currentUserIdProvider);
 
-    if (userId == null || durationSeconds <= 0) return;
-
-    await ref
-        .read(timeEntryRepositoryProvider)
-        .createTimeEntrySegment(
-          userId: userId,
-          taskId: taskId,
-          sessionSyncId: sessionSyncId,
-          startedAt: startedAt,
-          endedAt: endedAt,
-          durationSeconds: durationSeconds,
-        );
-  }
-
-  Future<void> _deletePersistedSession(int taskId) async {
-    final userId = ref.read(currentUserIdProvider);
-
-    if (userId == null) {
-      return;
+    if (userId == null || durationSeconds <= 0) {
+      return Future<void>.value();
     }
 
-    await ref
-        .read(activeTimerRepositoryProvider)
-        .deleteForTask(userId: userId, taskId: taskId);
+    final repository = ref.read(timeEntryRepositoryProvider);
+
+    return _enqueuePersistence(() async {
+      await repository.createTimeEntrySegment(
+        userId: userId,
+        taskId: taskId,
+        syncId: const Uuid().v4(),
+        sessionSyncId: sessionSyncId,
+        startedAt: startedAt,
+        endedAt: endedAt,
+        durationSeconds: durationSeconds,
+      );
+    });
+  }
+
+  Future<void> _deletePersistedSession(int taskId, {String? sessionSyncId}) {
+    final userId = ref.read(currentUserIdProvider);
+
+    if (userId == null) return Future<void>.value();
+
+    final activeTimerRepository = ref.read(activeTimerRepositoryProvider);
+    final timeEntryRepository = ref.read(timeEntryRepositoryProvider);
+
+    return _enqueuePersistence(() async {
+      await activeTimerRepository.deleteForTask(userId: userId, taskId: taskId);
+
+      if (sessionSyncId != null) {
+        await timeEntryRepository.deleteSegmentsForSession(
+          userId: userId,
+          sessionSyncId: sessionSyncId,
+        );
+      }
+    });
   }
 
   Future<void> start({required int taskId}) async {
@@ -187,7 +215,7 @@ class TimerController extends Notifier<TimerState> {
     });
   }
 
-  void pause(int taskId) {
+  Future<void> pause(int taskId) async {
     final session = state.sessionForTask(taskId);
 
     if (session == null || session.status != TimerStatus.running) {
@@ -216,17 +244,15 @@ class TimerController extends Notifier<TimerState> {
     state = state.copyWith(sessions: sessions);
 
     // Save the segment independently when the timer is paused.
-    unawaited(
-      _saveSegment(
-        taskId: taskId,
-        sessionSyncId: session.sessionSyncId,
-        startedAt: segmentStart,
-        endedAt: now,
-        durationSeconds: segmentDuration,
-      ),
+    await _saveSegment(
+      taskId: taskId,
+      sessionSyncId: session.sessionSyncId,
+      startedAt: segmentStart,
+      endedAt: now,
+      durationSeconds: segmentDuration,
     );
 
-    unawaited(_persistSession(updatedSession));
+    await _persistSession(updatedSession);
   }
 
   Future<void> resume(int taskId) async {
@@ -356,20 +382,24 @@ class TimerController extends Notifier<TimerState> {
     state = state.copyWith(sessions: sessions);
   }
 
-  void reset(int taskId) {
+  Future<void> reset(int taskId) async {
     final session = state.sessionForTask(taskId);
 
     if (session?.status == TimerStatus.running) {
       _ticker?.cancel();
     }
 
+    // Remove it from the UI immediately.
     _removeSession(taskId);
 
-    unawaited(_deletePersistedSession(taskId));
+    // Wait for any earlier saves, then delete the persisted timer
+    // and all segments belonging to this session.
+    await _deletePersistedSession(
+      taskId,
+      sessionSyncId: session?.sessionSyncId,
+    );
 
-    final runningSession = state.runningSession;
-
-    if (runningSession != null) {
+    if (state.runningSession != null) {
       _startTicker();
     }
   }

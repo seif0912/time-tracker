@@ -17,7 +17,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 11;
+  int get schemaVersion => 12;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -86,6 +86,16 @@ class AppDatabase extends _$AppDatabase {
     UPDATE time_entries
     SET source = 'tracked'
     WHERE source IS NULL
+  ''');
+      }
+      if (from < 12) {
+        await m.addColumn(timeEntrySegments, timeEntrySegments.syncId);
+
+        // Give every existing segment a stable identifier.
+        await customStatement('''
+    UPDATE time_entry_segments
+    SET sync_id = lower(hex(randomblob(16)))
+    WHERE sync_id IS NULL
   ''');
       }
     },

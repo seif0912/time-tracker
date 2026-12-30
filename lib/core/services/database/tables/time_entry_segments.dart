@@ -5,6 +5,9 @@ import 'time_entries.dart';
 class TimeEntrySegments extends Table {
   IntColumn get id => integer().autoIncrement()();
 
+  /// Stable identifier used to synchronize this segment across devices.
+  TextColumn get syncId => text().nullable()();
+
   /// Firebase Authentication UID that owns this segment.
   TextColumn get userId => text()();
 
@@ -12,11 +15,9 @@ class TimeEntrySegments extends Table {
   IntColumn get taskId => integer()();
 
   /// Stable identifier of the session this segment belongs to.
-  /// Nullable to preserve legacy segments.
   TextColumn get sessionSyncId => text().nullable()();
 
   /// Local parent TimeEntry ID.
-  /// Null until the session is completed, or for legacy segments.
   IntColumn get timeEntryId =>
       integer().nullable().references(TimeEntries, #id)();
 

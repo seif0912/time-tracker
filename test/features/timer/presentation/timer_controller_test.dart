@@ -450,9 +450,7 @@ void main() {
           pausedSession.sessionSyncId,
         );
 
-        controller.reset(taskId);
-
-        await Future<void>.delayed(Duration.zero);
+        await controller.reset(taskId);
 
         final state = env.container.read(timerControllerProvider);
         expect(state.sessionForTask(taskId), isNull);
@@ -468,6 +466,124 @@ void main() {
           'test-user',
         );
 
+        expect(entries, isEmpty);
+      },
+    );
+
+    test('reset paused timer deletes its saved segments', () async {
+      final env = await createTimerTestEnvironment();
+      addTearDown(env.dispose);
+
+      final taskId = await env.createTask();
+      final controller = env.container.read(timerControllerProvider.notifier);
+
+      // Start and pause to persist a segment.
+      await controller.start(taskId: taskId);
+      await Future<void>.delayed(const Duration(seconds: 1));
+
+      await controller.pause(taskId);
+
+      final pausedSession = env.container
+          .read(timerControllerProvider)
+          .sessionForTask(taskId);
+
+      expect(pausedSession, isNotNull);
+      expect(pausedSession!.status, TimerStatus.paused);
+
+      final sessionSyncId = pausedSession.sessionSyncId;
+
+      // Verify that pausing actually saved a segment.
+      final segmentsBeforeReset = await env.database
+          .select(env.database.timeEntrySegments)
+          .get();
+
+      final sessionSegmentsBeforeReset = segmentsBeforeReset
+          .where(
+            (segment) =>
+                segment.userId == 'test-user' &&
+                segment.sessionSyncId == sessionSyncId,
+          )
+          .toList();
+
+      expect(sessionSegmentsBeforeReset, isNotEmpty);
+
+      // Discard the paused session.
+      await controller.reset(taskId);
+
+      // The active session should be gone.
+      final state = env.container.read(timerControllerProvider);
+      expect(state.sessionForTask(taskId), isNull);
+
+      // The persisted active timer should be gone.
+      final persistedTimer = await env.activeTimerRepository.getForTask(
+        userId: 'test-user',
+        taskId: taskId,
+      );
+
+      expect(persistedTimer, isNull);
+
+      // All segments belonging to the discarded session should be gone.
+      final segmentsAfterReset = await env.database
+          .select(env.database.timeEntrySegments)
+          .get();
+
+      final sessionSegmentsAfterReset = segmentsAfterReset
+          .where((segment) => segment.sessionSyncId == sessionSyncId)
+          .toList();
+
+      expect(sessionSegmentsAfterReset, isEmpty);
+
+      // Discarding must not create a completed time entry.
+      final entries = await env.timeEntryRepository.getEntriesForUser(
+        'test-user',
+      );
+
+      expect(entries, isEmpty);
+    });
+
+    test(
+      'reset running timer deletes its saved segments and stops tracking',
+      () async {
+        final env = await createTimerTestEnvironment();
+        addTearDown(env.dispose);
+
+        final taskId = await env.createTask();
+        final controller = env.container.read(timerControllerProvider.notifier);
+
+        await controller.start(taskId: taskId);
+
+        final sessionSyncId = env.container
+            .read(timerControllerProvider)
+            .sessionForTask(taskId)!
+            .sessionSyncId;
+
+        // Discard while running.
+        await controller.reset(taskId);
+
+        final state = env.container.read(timerControllerProvider);
+
+        expect(state.sessionForTask(taskId), isNull);
+        expect(state.runningSession, isNull);
+
+        final persistedTimer = await env.activeTimerRepository.getForTask(
+          userId: 'test-user',
+          taskId: taskId,
+        );
+
+        expect(persistedTimer, isNull);
+
+        final segments = await env.database
+            .select(env.database.timeEntrySegments)
+            .get();
+
+        expect(
+          segments.where((segment) => segment.sessionSyncId == sessionSyncId),
+          isEmpty,
+        );
+
+        final entries = await env.timeEntryRepository.getEntriesForUser(
+          'test-user',
+        );
         expect(entries, isEmpty);
       },
     );

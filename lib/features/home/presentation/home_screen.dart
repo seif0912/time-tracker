@@ -321,7 +321,7 @@ class HomeScreen extends ConsumerWidget {
                               final session = selectedSession;
                               if (session == null) return;
 
-                              timerController.reset(session.taskId);
+                              await timerController.reset(session.taskId);
 
                               ref.invalidate(recentlyTrackedTasksProvider);
                               ref.invalidate(todayTimeStatsProvider);

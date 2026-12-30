@@ -17,7 +17,7 @@ class TimeEntrySyncService {
   final FirebaseFirestore _firestore;
 
   Future<void> syncTimeEntries(String userId) async {
-    // Push local changes first.
+    // 1. Push pending parent sessions.
     final pendingEntries = await _timeEntryRepository.getPendingSyncEntries(
       userId,
     );
@@ -26,7 +26,15 @@ class TimeEntrySyncService {
       await _syncTimeEntry(entry);
     }
 
-    // Pull remote changes afterwards.
+    // 2. Push segments for all active local sessions.
+    // This also retries segment uploads if an earlier sync failed.
+    final localEntries = await _timeEntryRepository.getEntriesForUser(userId);
+
+    for (final entry in localEntries) {
+      await _pushSegmentsForEntry(entry);
+    }
+
+    // 3. Pull remote parent sessions and their segments.
     await _pullRemoteTimeEntries(userId);
   }
 
@@ -282,6 +290,14 @@ class TimeEntrySyncService {
           updatedAt: updatedAt,
         );
 
+        final insertedEntry = await _timeEntryRepository.getTimeEntryBySyncId(
+          syncId,
+        );
+
+        if (insertedEntry != null) {
+          await _pullSegmentsForEntry(userId: userId, entry: insertedEntry);
+        }
+
         continue;
       }
 
@@ -311,6 +327,101 @@ class TimeEntrySyncService {
         createdAt: createdAt,
         updatedAt: updatedAt,
         deletedAt: null,
+      );
+
+      await _pullSegmentsForEntry(userId: userId, entry: localEntry);
+    }
+  }
+
+  Future<void> _pushSegmentsForEntry(TimeEntry entry) async {
+    if (entry.deletedAt != null) return;
+
+    final segments = await _timeEntryRepository.getSegmentsForSession(
+      userId: entry.userId,
+      sessionSyncId: entry.syncId,
+    );
+
+    final collection = _firestore
+        .collection('users')
+        .doc(entry.userId)
+        .collection('timeEntries')
+        .doc(entry.syncId)
+        .collection('segments');
+
+    for (final segment in segments) {
+      final syncId = segment.syncId;
+
+      if (syncId == null || syncId.isEmpty) {
+        throw StateError('Segment ${segment.id} has no syncId.');
+      }
+
+      await collection.doc(syncId).set({
+        'syncId': syncId,
+        'userId': segment.userId,
+        'sessionSyncId': entry.syncId,
+        'taskSyncId': (await _taskRepository.getTaskById(
+          segment.taskId,
+        ))?.syncId,
+        'startedAt': Timestamp.fromDate(segment.startedAt),
+        'endedAt': Timestamp.fromDate(segment.endedAt),
+        'durationSeconds': segment.durationSeconds,
+      });
+    }
+  }
+
+  Future<void> _pullSegmentsForEntry({
+    required String userId,
+    required TimeEntry entry,
+  }) async {
+    if (entry.deletedAt != null) return;
+
+    final remoteSegments = await _firestore
+        .collection('users')
+        .doc(userId)
+        .collection('timeEntries')
+        .doc(entry.syncId)
+        .collection('segments')
+        .get();
+
+    for (final document in remoteSegments.docs) {
+      final data = document.data();
+
+      final syncId = data['syncId'];
+      final remoteUserId = data['userId'];
+      final sessionSyncId = data['sessionSyncId'];
+      final taskSyncId = data['taskSyncId'];
+      final startedAtValue = data['startedAt'];
+      final endedAtValue = data['endedAt'];
+      final durationSeconds = data['durationSeconds'];
+
+      if (syncId is! String ||
+          syncId.isEmpty ||
+          remoteUserId != userId ||
+          sessionSyncId != entry.syncId ||
+          taskSyncId is! String ||
+          startedAtValue is! Timestamp ||
+          endedAtValue is! Timestamp ||
+          durationSeconds is! int ||
+          durationSeconds <= 0) {
+        continue;
+      }
+
+      final task = await _taskRepository.getTaskBySyncId(
+        syncId: taskSyncId,
+        userId: userId,
+      );
+
+      if (task == null) continue;
+
+      await _timeEntryRepository.upsertRemoteTimeEntrySegment(
+        syncId: syncId,
+        userId: userId,
+        taskId: task.id,
+        sessionSyncId: entry.syncId,
+        timeEntryId: entry.id,
+        startedAt: startedAtValue.toDate(),
+        endedAt: endedAtValue.toDate(),
+        durationSeconds: durationSeconds,
       );
     }
   }

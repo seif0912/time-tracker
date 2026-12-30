@@ -6,7 +6,7 @@ import '../domain/time_summary.dart';
 import '../domain/recently_tracked_task.dart';
 import '../../home/domain/today_time_stats.dart';
 import '../domain/time_entry_with_segments.dart';
-// import 'package:flutter/foundation.dart';
+import 'package:uuid/uuid.dart';
 
 class TimeEntryRepository {
   final AppDatabase database;
@@ -337,6 +337,7 @@ class TimeEntryRepository {
     required String userId,
     required int taskId,
     required String sessionSyncId,
+    required String syncId,
     required DateTime startedAt,
     required DateTime endedAt,
     required int durationSeconds,
@@ -347,6 +348,7 @@ class TimeEntryRepository {
         .into(database.timeEntrySegments)
         .insert(
           TimeEntrySegmentsCompanion.insert(
+            syncId: Value(syncId),
             userId: userId,
             taskId: taskId,
             sessionSyncId: Value(sessionSyncId),
@@ -369,6 +371,8 @@ class TimeEntryRepository {
   }) async {
     final now = DateTime.now();
     late int id;
+    final segmentSyncId =
+        'segment-${Uuid().v4()}'; // Generate a unique sync ID for the segment.
 
     await database.transaction(() async {
       // Save the final continuous segment, if the timer was running.
@@ -376,6 +380,7 @@ class TimeEntryRepository {
         await createTimeEntrySegment(
           userId: userId,
           taskId: taskId,
+          syncId: segmentSyncId,
           sessionSyncId: syncId,
           startedAt: segmentStartedAt,
           endedAt: endedAt,
@@ -421,37 +426,13 @@ class TimeEntryRepository {
     required DateTime dayStart,
     DateTime? runningSegmentStartedAt,
   }) async {
-    // Retrieve segments belonging to active sessions only.
-    final query = database.select(database.timeEntrySegments).join([
-      innerJoin(
-        database.timeEntries,
-        database.timeEntries.id.equalsExp(
-          database.timeEntrySegments.timeEntryId,
-        ),
-      ),
-    ]);
-
-    query.where(
-      database.timeEntrySegments.userId.equals(userId) &
-          database.timeEntrySegments.startedAt.isSmallerThanValue(now) &
-          database.timeEntrySegments.endedAt.isBiggerThanValue(dayStart) &
-          database.timeEntries.deletedAt.isNull(),
-    );
-
-    final rows = await query.get();
-
-    final segments = rows
-        .map((row) => row.readTable(database.timeEntrySegments))
-        .toList();
-
-    // Initialize hourly distribution.
     final hourlySeconds = List<int>.filled(24, 0);
 
     // Add the overlapping duration of an interval to the correct hours.
-    void addInterval(DateTime segmentStart, DateTime segmentEnd) {
-      final start = segmentStart.isBefore(dayStart) ? dayStart : segmentStart;
+    void addInterval(DateTime intervalStart, DateTime intervalEnd) {
+      final start = intervalStart.isBefore(dayStart) ? dayStart : intervalStart;
 
-      final end = segmentEnd.isAfter(now) ? now : segmentEnd;
+      final end = intervalEnd.isAfter(now) ? now : intervalEnd;
 
       if (!end.isAfter(start)) return;
 
@@ -469,12 +450,56 @@ class TimeEntryRepository {
       }
     }
 
-    // Include persisted tracking segments.
+    // 1. Retrieve persisted tracking segments.
+    final segmentQuery = database.select(database.timeEntrySegments).join([
+      innerJoin(
+        database.timeEntries,
+        database.timeEntries.id.equalsExp(
+          database.timeEntrySegments.timeEntryId,
+        ),
+      ),
+    ]);
+
+    segmentQuery.where(
+      database.timeEntrySegments.userId.equals(userId) &
+          database.timeEntrySegments.startedAt.isSmallerThanValue(now) &
+          database.timeEntrySegments.endedAt.isBiggerThanValue(dayStart) &
+          database.timeEntries.deletedAt.isNull(),
+    );
+
+    final segmentRows = await segmentQuery.get();
+
+    final segments = segmentRows
+        .map((row) => row.readTable(database.timeEntrySegments))
+        .toList();
+
     for (final segment in segments) {
       addInterval(segment.startedAt, segment.endedAt);
     }
 
-    // Include the currently running segment (not persisted yet).
+    // 2. Retrieve manual entries.
+    final manualEntries =
+        await (database.select(database.timeEntries)..where(
+              (entry) =>
+                  entry.userId.equals(userId) &
+                  entry.source.equals('manual') &
+                  entry.deletedAt.isNull() &
+                  entry.startedAt.isSmallerThanValue(now) &
+                  entry.endedAt.isNotNull() &
+                  entry.endedAt.isBiggerThanValue(dayStart),
+            ))
+            .get();
+
+    for (final entry in manualEntries) {
+      final end = entry.endedAt;
+
+      if (end == null) continue;
+
+      addInterval(entry.startedAt, end);
+    }
+
+    // 3. Include the currently running segment.
+    // It has not yet been persisted as a completed segment.
     if (runningSegmentStartedAt != null) {
       addInterval(runningSegmentStartedAt, now);
     }
@@ -611,5 +636,87 @@ class TimeEntryRepository {
             );
 
     return updatedRows > 0;
+  }
+
+  Future<List<TimeEntrySegment>> getSegmentsForSession({
+    required String userId,
+    required String sessionSyncId,
+  }) {
+    return (database.select(database.timeEntrySegments)
+          ..where(
+            (segment) =>
+                segment.userId.equals(userId) &
+                segment.sessionSyncId.equals(sessionSyncId),
+          )
+          ..orderBy([
+            (segment) => OrderingTerm(
+              expression: segment.startedAt,
+              mode: OrderingMode.asc,
+            ),
+          ]))
+        .get();
+  }
+
+  Future<TimeEntrySegment?> getSegmentBySyncId(String syncId) {
+    return (database.select(
+      database.timeEntrySegments,
+    )..where((segment) => segment.syncId.equals(syncId))).getSingleOrNull();
+  }
+
+  Future<void> upsertRemoteTimeEntrySegment({
+    required String syncId,
+    required String userId,
+    required int taskId,
+    required String sessionSyncId,
+    required int timeEntryId,
+    required DateTime startedAt,
+    required DateTime endedAt,
+    required int durationSeconds,
+  }) async {
+    final existing = await getSegmentBySyncId(syncId);
+
+    final companion = TimeEntrySegmentsCompanion(
+      syncId: Value(syncId),
+      userId: Value(userId),
+      taskId: Value(taskId),
+      sessionSyncId: Value(sessionSyncId),
+      timeEntryId: Value(timeEntryId),
+      startedAt: Value(startedAt),
+      endedAt: Value(endedAt),
+      durationSeconds: Value(durationSeconds),
+    );
+
+    if (existing == null) {
+      await database
+          .into(database.timeEntrySegments)
+          .insert(
+            TimeEntrySegmentsCompanion.insert(
+              syncId: Value(syncId),
+              userId: userId,
+              taskId: taskId,
+              sessionSyncId: Value(sessionSyncId),
+              timeEntryId: Value(timeEntryId),
+              startedAt: startedAt,
+              endedAt: endedAt,
+              durationSeconds: durationSeconds,
+            ),
+          );
+    } else {
+      await (database.update(
+        database.timeEntrySegments,
+      )..where((segment) => segment.id.equals(existing.id))).write(companion);
+    }
+  }
+
+  Future<void> deleteSegmentsForSession({
+    required String userId,
+    required String sessionSyncId,
+  }) async {
+    await (database.delete(database.timeEntrySegments)..where(
+          (segment) =>
+              segment.userId.equals(userId) &
+              segment.sessionSyncId.equals(sessionSyncId),
+        ))
+        .go();
   }
 }

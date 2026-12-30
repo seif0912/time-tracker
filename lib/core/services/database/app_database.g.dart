@@ -2650,6 +2650,15 @@ class $TimeEntrySegmentsTable extends TimeEntrySegments
       'PRIMARY KEY AUTOINCREMENT',
     ),
   );
+  static const VerificationMeta _syncIdMeta = const VerificationMeta('syncId');
+  @override
+  late final GeneratedColumn<String> syncId = GeneratedColumn<String>(
+    'sync_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
   @override
   late final GeneratedColumn<String> userId = GeneratedColumn<String>(
@@ -2729,6 +2738,7 @@ class $TimeEntrySegmentsTable extends TimeEntrySegments
   @override
   List<GeneratedColumn> get $columns => [
     id,
+    syncId,
     userId,
     taskId,
     sessionSyncId,
@@ -2751,6 +2761,12 @@ class $TimeEntrySegmentsTable extends TimeEntrySegments
     final data = instance.toColumns(true);
     if (data.containsKey('id')) {
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('sync_id')) {
+      context.handle(
+        _syncIdMeta,
+        syncId.isAcceptableOrUnknown(data['sync_id']!, _syncIdMeta),
+      );
     }
     if (data.containsKey('user_id')) {
       context.handle(
@@ -2826,6 +2842,10 @@ class $TimeEntrySegmentsTable extends TimeEntrySegments
         DriftSqlType.int,
         data['${effectivePrefix}id'],
       )!,
+      syncId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_id'],
+      ),
       userId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}user_id'],
@@ -2867,6 +2887,9 @@ class TimeEntrySegment extends DataClass
     implements Insertable<TimeEntrySegment> {
   final int id;
 
+  /// Stable identifier used to synchronize this segment across devices.
+  final String? syncId;
+
   /// Firebase Authentication UID that owns this segment.
   final String userId;
 
@@ -2874,11 +2897,9 @@ class TimeEntrySegment extends DataClass
   final int taskId;
 
   /// Stable identifier of the session this segment belongs to.
-  /// Nullable to preserve legacy segments.
   final String? sessionSyncId;
 
   /// Local parent TimeEntry ID.
-  /// Null until the session is completed, or for legacy segments.
   final int? timeEntryId;
 
   /// Exact start of this continuous tracking segment.
@@ -2891,6 +2912,7 @@ class TimeEntrySegment extends DataClass
   final int durationSeconds;
   const TimeEntrySegment({
     required this.id,
+    this.syncId,
     required this.userId,
     required this.taskId,
     this.sessionSyncId,
@@ -2903,6 +2925,9 @@ class TimeEntrySegment extends DataClass
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<int>(id);
+    if (!nullToAbsent || syncId != null) {
+      map['sync_id'] = Variable<String>(syncId);
+    }
     map['user_id'] = Variable<String>(userId);
     map['task_id'] = Variable<int>(taskId);
     if (!nullToAbsent || sessionSyncId != null) {
@@ -2920,6 +2945,9 @@ class TimeEntrySegment extends DataClass
   TimeEntrySegmentsCompanion toCompanion(bool nullToAbsent) {
     return TimeEntrySegmentsCompanion(
       id: Value(id),
+      syncId: syncId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(syncId),
       userId: Value(userId),
       taskId: Value(taskId),
       sessionSyncId: sessionSyncId == null && nullToAbsent
@@ -2941,6 +2969,7 @@ class TimeEntrySegment extends DataClass
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return TimeEntrySegment(
       id: serializer.fromJson<int>(json['id']),
+      syncId: serializer.fromJson<String?>(json['syncId']),
       userId: serializer.fromJson<String>(json['userId']),
       taskId: serializer.fromJson<int>(json['taskId']),
       sessionSyncId: serializer.fromJson<String?>(json['sessionSyncId']),
@@ -2955,6 +2984,7 @@ class TimeEntrySegment extends DataClass
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<int>(id),
+      'syncId': serializer.toJson<String?>(syncId),
       'userId': serializer.toJson<String>(userId),
       'taskId': serializer.toJson<int>(taskId),
       'sessionSyncId': serializer.toJson<String?>(sessionSyncId),
@@ -2967,6 +2997,7 @@ class TimeEntrySegment extends DataClass
 
   TimeEntrySegment copyWith({
     int? id,
+    Value<String?> syncId = const Value.absent(),
     String? userId,
     int? taskId,
     Value<String?> sessionSyncId = const Value.absent(),
@@ -2976,6 +3007,7 @@ class TimeEntrySegment extends DataClass
     int? durationSeconds,
   }) => TimeEntrySegment(
     id: id ?? this.id,
+    syncId: syncId.present ? syncId.value : this.syncId,
     userId: userId ?? this.userId,
     taskId: taskId ?? this.taskId,
     sessionSyncId: sessionSyncId.present
@@ -2989,6 +3021,7 @@ class TimeEntrySegment extends DataClass
   TimeEntrySegment copyWithCompanion(TimeEntrySegmentsCompanion data) {
     return TimeEntrySegment(
       id: data.id.present ? data.id.value : this.id,
+      syncId: data.syncId.present ? data.syncId.value : this.syncId,
       userId: data.userId.present ? data.userId.value : this.userId,
       taskId: data.taskId.present ? data.taskId.value : this.taskId,
       sessionSyncId: data.sessionSyncId.present
@@ -3009,6 +3042,7 @@ class TimeEntrySegment extends DataClass
   String toString() {
     return (StringBuffer('TimeEntrySegment(')
           ..write('id: $id, ')
+          ..write('syncId: $syncId, ')
           ..write('userId: $userId, ')
           ..write('taskId: $taskId, ')
           ..write('sessionSyncId: $sessionSyncId, ')
@@ -3023,6 +3057,7 @@ class TimeEntrySegment extends DataClass
   @override
   int get hashCode => Object.hash(
     id,
+    syncId,
     userId,
     taskId,
     sessionSyncId,
@@ -3036,6 +3071,7 @@ class TimeEntrySegment extends DataClass
       identical(this, other) ||
       (other is TimeEntrySegment &&
           other.id == this.id &&
+          other.syncId == this.syncId &&
           other.userId == this.userId &&
           other.taskId == this.taskId &&
           other.sessionSyncId == this.sessionSyncId &&
@@ -3047,6 +3083,7 @@ class TimeEntrySegment extends DataClass
 
 class TimeEntrySegmentsCompanion extends UpdateCompanion<TimeEntrySegment> {
   final Value<int> id;
+  final Value<String?> syncId;
   final Value<String> userId;
   final Value<int> taskId;
   final Value<String?> sessionSyncId;
@@ -3056,6 +3093,7 @@ class TimeEntrySegmentsCompanion extends UpdateCompanion<TimeEntrySegment> {
   final Value<int> durationSeconds;
   const TimeEntrySegmentsCompanion({
     this.id = const Value.absent(),
+    this.syncId = const Value.absent(),
     this.userId = const Value.absent(),
     this.taskId = const Value.absent(),
     this.sessionSyncId = const Value.absent(),
@@ -3066,6 +3104,7 @@ class TimeEntrySegmentsCompanion extends UpdateCompanion<TimeEntrySegment> {
   });
   TimeEntrySegmentsCompanion.insert({
     this.id = const Value.absent(),
+    this.syncId = const Value.absent(),
     required String userId,
     required int taskId,
     this.sessionSyncId = const Value.absent(),
@@ -3080,6 +3119,7 @@ class TimeEntrySegmentsCompanion extends UpdateCompanion<TimeEntrySegment> {
        durationSeconds = Value(durationSeconds);
   static Insertable<TimeEntrySegment> custom({
     Expression<int>? id,
+    Expression<String>? syncId,
     Expression<String>? userId,
     Expression<int>? taskId,
     Expression<String>? sessionSyncId,
@@ -3090,6 +3130,7 @@ class TimeEntrySegmentsCompanion extends UpdateCompanion<TimeEntrySegment> {
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
+      if (syncId != null) 'sync_id': syncId,
       if (userId != null) 'user_id': userId,
       if (taskId != null) 'task_id': taskId,
       if (sessionSyncId != null) 'session_sync_id': sessionSyncId,
@@ -3102,6 +3143,7 @@ class TimeEntrySegmentsCompanion extends UpdateCompanion<TimeEntrySegment> {
 
   TimeEntrySegmentsCompanion copyWith({
     Value<int>? id,
+    Value<String?>? syncId,
     Value<String>? userId,
     Value<int>? taskId,
     Value<String?>? sessionSyncId,
@@ -3112,6 +3154,7 @@ class TimeEntrySegmentsCompanion extends UpdateCompanion<TimeEntrySegment> {
   }) {
     return TimeEntrySegmentsCompanion(
       id: id ?? this.id,
+      syncId: syncId ?? this.syncId,
       userId: userId ?? this.userId,
       taskId: taskId ?? this.taskId,
       sessionSyncId: sessionSyncId ?? this.sessionSyncId,
@@ -3127,6 +3170,9 @@ class TimeEntrySegmentsCompanion extends UpdateCompanion<TimeEntrySegment> {
     final map = <String, Expression>{};
     if (id.present) {
       map['id'] = Variable<int>(id.value);
+    }
+    if (syncId.present) {
+      map['sync_id'] = Variable<String>(syncId.value);
     }
     if (userId.present) {
       map['user_id'] = Variable<String>(userId.value);
@@ -3156,6 +3202,7 @@ class TimeEntrySegmentsCompanion extends UpdateCompanion<TimeEntrySegment> {
   String toString() {
     return (StringBuffer('TimeEntrySegmentsCompanion(')
           ..write('id: $id, ')
+          ..write('syncId: $syncId, ')
           ..write('userId: $userId, ')
           ..write('taskId: $taskId, ')
           ..write('sessionSyncId: $sessionSyncId, ')
@@ -4532,6 +4579,7 @@ typedef $$ActiveTimersTableProcessedTableManager =
 typedef $$TimeEntrySegmentsTableCreateCompanionBuilder =
     TimeEntrySegmentsCompanion Function({
       Value<int> id,
+      Value<String?> syncId,
       required String userId,
       required int taskId,
       Value<String?> sessionSyncId,
@@ -4543,6 +4591,7 @@ typedef $$TimeEntrySegmentsTableCreateCompanionBuilder =
 typedef $$TimeEntrySegmentsTableUpdateCompanionBuilder =
     TimeEntrySegmentsCompanion Function({
       Value<int> id,
+      Value<String?> syncId,
       Value<String> userId,
       Value<int> taskId,
       Value<String?> sessionSyncId,
@@ -4594,6 +4643,11 @@ class $$TimeEntrySegmentsTableFilterComposer
   });
   ColumnFilters<int> get id => $composableBuilder(
     column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncId => $composableBuilder(
+    column: $table.syncId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -4665,6 +4719,11 @@ class $$TimeEntrySegmentsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get syncId => $composableBuilder(
+    column: $table.syncId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get userId => $composableBuilder(
     column: $table.userId,
     builder: (column) => ColumnOrderings(column),
@@ -4730,6 +4789,9 @@ class $$TimeEntrySegmentsTableAnnotationComposer
   });
   GeneratedColumn<int> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get syncId =>
+      $composableBuilder(column: $table.syncId, builder: (column) => column);
 
   GeneratedColumn<String> get userId =>
       $composableBuilder(column: $table.userId, builder: (column) => column);
@@ -4811,6 +4873,7 @@ class $$TimeEntrySegmentsTableTableManager
           updateCompanionCallback:
               ({
                 Value<int> id = const Value.absent(),
+                Value<String?> syncId = const Value.absent(),
                 Value<String> userId = const Value.absent(),
                 Value<int> taskId = const Value.absent(),
                 Value<String?> sessionSyncId = const Value.absent(),
@@ -4820,6 +4883,7 @@ class $$TimeEntrySegmentsTableTableManager
                 Value<int> durationSeconds = const Value.absent(),
               }) => TimeEntrySegmentsCompanion(
                 id: id,
+                syncId: syncId,
                 userId: userId,
                 taskId: taskId,
                 sessionSyncId: sessionSyncId,
@@ -4831,6 +4895,7 @@ class $$TimeEntrySegmentsTableTableManager
           createCompanionCallback:
               ({
                 Value<int> id = const Value.absent(),
+                Value<String?> syncId = const Value.absent(),
                 required String userId,
                 required int taskId,
                 Value<String?> sessionSyncId = const Value.absent(),
@@ -4840,6 +4905,7 @@ class $$TimeEntrySegmentsTableTableManager
                 required int durationSeconds,
               }) => TimeEntrySegmentsCompanion.insert(
                 id: id,
+                syncId: syncId,
                 userId: userId,
                 taskId: taskId,
                 sessionSyncId: sessionSyncId,
