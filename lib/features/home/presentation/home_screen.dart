@@ -17,6 +17,7 @@ import 'widgets/home_today_overview.dart';
 import 'widgets/home_ai_insights.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../tasks/presentation/widgets/manual_session_bottom_sheet.dart';
+import '../../../core/sync/sync_controller.dart';
 
 import '../../timer/presentation/time_summary_controller.dart';
 import 'widgets/switch_task_bottom_sheet.dart';
@@ -429,9 +430,13 @@ class HomeScreen extends ConsumerWidget {
   }
 
   Future<void> _refreshHome(WidgetRef ref) async {
+    await ref.read(syncControllerProvider.notifier).sync();
+
     ref.invalidate(userTasksProvider);
     ref.invalidate(recentlyTrackedTasksProvider);
     ref.invalidate(todayTimeStatsProvider);
+    ref.invalidate(taskTimeSummariesProvider);
+    ref.invalidate(switchTaskRecentTasksProvider);
 
     await Future.wait([
       ref.read(userTasksProvider.future),
